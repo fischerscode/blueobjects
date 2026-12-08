@@ -65,8 +65,20 @@ public class Scenario {
         ExecServer.addObject("scope", "umbenannt", a);
         ExecServer.removeObject("scope", "voruebergehend");
         Files.writeString(Path.of("done3"), "done");
+        waitFor("compile");
+        try (var loader = (java.net.URLClassLoader) ExecServer.newLoader(Path.of(".").toUri().toString())) {
+            a.increase(); // The previous class loader can still execute and retain instances.
+            java.lang.ref.Reference.reachabilityFence(b);
+            Files.createFile(Path.of("compiled"));
+            waitFor("recreate");
+            Class.forName("Scenario", true, loader).getMethod("afterCompile").invoke(null);
+        }
         waitFor("quit");
         if (collectible.get() != null) throw new AssertionError("Manual GC did not collect the released object");
+    }
+
+    public static void afterCompile() {
+        ExecServer.addObject("scope", "umbenannt", new Counter(42));
     }
 
     private static WeakReference<Counter> createCollectible() {

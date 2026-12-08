@@ -49,9 +49,12 @@ public final class RuntimeTrace {
     private long nextObject = 1, sequence;
     private long lastSnapshot;
     private volatile Control lease;
+    private volatile ClassLoader projectLoader;
+    private ClassLoader tracedLoader;
     private boolean published;
     private String completedGc = "";
     private static final class Call {
+        static Call ignored() { return new Call(0, "", List.of()); }
         final long object;
         final String method;
         List<MethodReference> references;
@@ -92,14 +95,14 @@ public final class RuntimeTrace {
 
     private RuntimeTrace(Path project, Path dir) { this.project = project; this.dir = dir; }
 
-    public static void enter(Object receiver, String method, Object[] arguments, String names, int primitiveMask) {
+    public static void enter(Class<?> owner, Object receiver, String method, Object[] arguments, String names, int primitiveMask) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
             try {
                 RawTransfer transfer = arguments != null && runtime.capturesValues()
                     ? new RawTransfer(Arrays.copyOf(arguments, Math.min(arguments.length, Wire.MAX_TRANSFER_VALUES)),
                         names, primitiveMask, arguments.length) : null;
-                runtime.enterMethod(receiver, method, arguments, names, transfer);
+                runtime.enterMethod(owner, receiver, method, arguments, names, transfer);
             } catch (RuntimeException | LinkageError ignored) {}
         }
     }
@@ -150,20 +153,49 @@ public final class RuntimeTrace {
         catch (RuntimeException | LinkageError ignored) {}
     }
 
+    /** BlueJ replaces its loader and clears all package scopes in one worker action. */
+    public static void projectLoaderChanged(ClassLoader loader) {
+        RuntimeTrace runtime = instance;
+        if (runtime == null) return;
+        // The BlueJ worker must stay responsive even while an animation is paused.
+        runtime.bench.clear();
+        runtime.projectLoader = loader;
+    }
+
+    private void synchronizeLoader() {
+        ClassLoader current = projectLoader;
+        if (current == tracedLoader) return;
+        tracedLoader = current;
+        objects.clear();
+        externalReferences.clear();
+        nameCounters.clear();
+        stacks.clear();
+        lastSnapshot = 0;
+    }
+
+    private boolean currentClass(Class<?> type) {
+        ClassLoader current = projectLoader;
+        if (current == null) return true;
+        for (ClassLoader loader = type.getClassLoader(); loader != null; loader = loader.getParent())
+            if (loader == current) return true;
+        return false;
+    }
+
     public static long beforeReferenceWrite(Object owner, String symbolicField) {
         RuntimeTrace runtime = instance;
         if (runtime == null || owner == null) return -1;
         Control lease = runtime.lease;
         if (lease == null || !lease.live() || (lease.delay() == 0 && !lease.paused())) return -1;
         try {
-            if (!runtime.projectClass.get(owner.getClass())) return -1;
+            if (!runtime.currentClass(owner.getClass()) || !runtime.projectClass.get(owner.getClass())) return -1;
             var field = runtime.resolveField(owner.getClass(), symbolicField);
             if (field == null) return -1;
             Object oldValue = field.get(owner);
-            if (oldValue == null || oldValue instanceof String
-                || !runtime.projectClass.get(oldValue.getClass())) return 0;
             runtime.lock.lock();
-            try { return runtime.id(oldValue); }
+            try {
+                runtime.synchronizeLoader();
+                return runtime.currentClass(owner.getClass()) ? runtime.projectReference(oldValue) : -1;
+            }
             finally { runtime.lock.unlock(); }
         } catch (IllegalAccessException | RuntimeException | LinkageError ignored) { return -1; }
     }
@@ -197,17 +229,20 @@ public final class RuntimeTrace {
         String key = field.getDeclaringClass().getName() + "." + field.getName();
         lock.lock();
         try {
-            Tracked source = track(owner);
-            long next = value != null && !(value instanceof String) && projectClass.get(value.getClass()) ? id(value) : 0;
-            if (old == next) return;
+            synchronizeLoader();
             Deque<Call> stack = stacks.get(Thread.currentThread().threadId());
-            Call active = stack == null ? null : stack.peek();
-            event(Kind.REWIRE, source.id, next, active == null ? "" : active.method, "", old, key, null);
+            if (stack == null || stack.peek().method.isEmpty() || !currentClass(owner.getClass())) return;
+            Call active = stack.peek();
+            Tracked source = track(owner);
+            long next = projectReference(value);
+            if (old == next) return;
+            event(Kind.REWIRE, source.id, next, active.method, "", old, key, null);
         } finally { lock.unlock(); }
     }
 
     private long projectReference(Object value) {
-        return value != null && !(value instanceof String) && projectClass.get(value.getClass()) ? id(value) : 0;
+        return value != null && !(value instanceof String) && currentClass(value.getClass())
+            && projectClass.get(value.getClass()) ? id(value) : 0;
     }
 
     private List<MethodReference> methodReferences(Object[] values, String names, boolean entry) {
@@ -227,20 +262,28 @@ public final class RuntimeTrace {
     private void updateLocals(Object[] values, String names) {
         lock.lock();
         try {
+            synchronizeLoader();
             var stack = stacks.get(Thread.currentThread().threadId());
             if (stack == null) return;
             Call active = stack.peek();
+            if (active.method.isEmpty()) return;
             active.references = methodReferences(values, names, false);
             active.returned = 0;
         } finally { lock.unlock(); }
     }
 
-    private void enterMethod(Object receiver, String method, Object[] arguments, String names, RawTransfer transfer) {
+    private void enterMethod(Class<?> owner, Object receiver, String method, Object[] arguments, String names, RawTransfer transfer) {
         lock.lock();
         try {
+            synchronizeLoader();
             long thread = Thread.currentThread().threadId();
             var stack = stacks.computeIfAbsent(thread, k -> new ArrayDeque<>());
+            if (!currentClass(owner) || (receiver != null && !currentClass(receiver.getClass()))) {
+                stack.push(Call.ignored());
+                return;
+            }
             Call caller = stack.peek();
+            if (caller != null && caller.method.isEmpty()) caller = null;
             long from = caller == null ? 0 : caller.object;
             Tracked tracked = receiver == null ? null : track(receiver);
             long target = tracked == null ? 0 : tracked.id;
@@ -261,13 +304,16 @@ public final class RuntimeTrace {
     private void exitMethod(RawTransfer transfer, Object result, boolean completed) {
         lock.lock();
         try {
+            synchronizeLoader();
             long thread = Thread.currentThread().threadId();
             var stack = stacks.get(thread);
             if (stack == null || stack.isEmpty()) return;
             Call call = stack.pop();
             Call caller = stack.peek();
+            if (caller != null && caller.method.isEmpty()) caller = null;
             long target = caller == null ? 0 : caller.object;
             if (stack.isEmpty()) stacks.remove(thread);
+            if (call.method.isEmpty()) return;
             Kind kind = MethodNames.isConstructor(call.method) ? Kind.CONSTRUCTOR_EXIT : Kind.EXIT;
             long returned = kind == Kind.CONSTRUCTOR_EXIT && completed ? call.object : projectReference(result);
             if (caller != null && returned != 0) caller.returned = returned;
@@ -282,6 +328,7 @@ public final class RuntimeTrace {
 
     private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
                        String field, RawTransfer raw, long returned) {
+        if (tracedLoader != projectLoader) return;
         Control control = lease;
         if (control == null || !control.live() || (control.delay() == 0 && !control.paused())) return;
         control = control();
@@ -301,7 +348,7 @@ public final class RuntimeTrace {
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
             long grace = (duration + Wire.LEASE_MS) * 1_000_000L;
             long deadline = System.nanoTime() + grace;
-            while (true) {
+            while (tracedLoader == projectLoader) {
                 Control current = control();
                 if (current == null || !current.client().equals(control.client()) || current.acknowledged() >= seq) break;
                 long now = System.nanoTime();
@@ -330,6 +377,7 @@ public final class RuntimeTrace {
                 lease = control();
                 if (!lock.tryLock()) continue;
                 try {
+                    synchronizeLoader();
                     // Execute each explicit request once, outside any snapshot's temporary
                     // strong references and after an outstanding animation is acknowledged.
                     if (lease != null && !lease.gcRequest().isEmpty() && !completedGc.equals(lease.gcRequest())) {
@@ -468,7 +516,7 @@ public final class RuntimeTrace {
             Object value = entry.getValue().get();
             if (value == null) continue;
             reserved.add(entry.getKey().name);
-            if (value instanceof String || !projectClass.get(value.getClass())) continue;
+            if (value instanceof String || !currentClass(value.getClass()) || !projectClass.get(value.getClass())) continue;
             benchNames.computeIfAbsent(value, k -> new TreeSet<>()).add(entry.getKey().name);
             track(value);
         }
@@ -509,7 +557,7 @@ public final class RuntimeTrace {
                         if (value == null) display = "null";
                         else if (field.getType().isPrimitive() || value instanceof String) {
                             display = value instanceof String s ? "\"" + shorten(s) + "\"" : String.valueOf(value);
-                        } else if (projectClass.get(value.getClass())) {
+                        } else if (currentClass(value.getClass()) && projectClass.get(value.getClass())) {
                             target = id(value);
                             display = name(value, benchNames, reserved);
                             addLive(live, value);
@@ -541,6 +589,7 @@ public final class RuntimeTrace {
             boolean top = true;
             for (Call call : entry.getValue()) {
                 if (result.size() >= 1000) return result;
+                if (call.method.isEmpty()) continue;
                 List<MethodReference> references = call.references.stream().limit(Wire.MAX_FRAME_REFERENCES).toList();
                 result.add(new Activity(entry.getKey(), call.object, call.method, top, references));
                 top = false;

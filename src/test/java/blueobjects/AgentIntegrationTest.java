@@ -146,10 +146,22 @@ public class AgentIntegrationTest {
             check(gc.nodes().stream().noneMatch(n -> n.id()==collectible), "Collected object must disappear");
             check(node(gc,a.id()).visiblyReachable() && node(gc,b.id()).visiblyReachable(),
                 "Manual GC must keep objects rooted on the object bench");
+            control(session, gc.sequence(), 0);
+            Files.createFile(project.resolve("compile"));
+            waitFile(project.resolve("compiled"), 100);
+            Frame clearing = await(session, gc.sequence());
+            while (!clearing.nodes().isEmpty()) clearing = await(session, clearing.sequence());
+            check(clearing.activities().isEmpty(), "Recompiling must retire old call frames along with their objects");
+            Files.createFile(project.resolve("recreate"));
+            Frame rebuilt = await(session, clearing.sequence());
+            while (rebuilt.nodes().isEmpty()) rebuilt = await(session, rebuilt.sequence());
+            check(rebuilt.nodes().size() == 1 && rebuilt.nodes().getFirst().id() != a.id()
+                && rebuilt.nodes().getFirst().name().equals("umbenannt"),
+                "Only the new loader and its bench entries should appear after compiling");
             Files.deleteIfExists(session.resolve("control"));
             Files.createFile(project.resolve("quit"));
             check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "VM failed to stop");
-            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, pause across watchdog, release on close, original speed, bench names, generated names, method inventory, String values, rewires, visible reachability, manual garbage collection, distinct object creation and chained constructors");
+            System.out.println("PASS: object graph, call/return, pause, GC, rewires, constructors and class loader reset");
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();

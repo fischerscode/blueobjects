@@ -16,7 +16,7 @@ import blueobjects.protocol.Wire;
 final class ProjectTransformer implements ClassFileTransformer {
     private static final Type TRACE = Type.getType(RuntimeTrace.class);
     private static final Type OBJECT = Type.getType(Object.class);
-    private static final Method ENTER = new Method("enter", "(Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;I)V");
+    private static final Method ENTER = new Method("enter", "(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;I)V");
     private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;)V");
     private static final Method EXIT = new Method("exit", "(Z)V");
     private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;Z)V");
@@ -74,6 +74,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                         private boolean entered;
                         private int label = -1;
                         @Override protected void onMethodEnter() {
+                            push(Type.getObjectType(name));
                             if ((access & Opcodes.ACC_STATIC) != 0) visitInsn(ACONST_NULL);
                             else loadThis();
                             String[] params = Arrays.stream(arguments).map(Type::getClassName).toArray(String[]::new);
@@ -214,10 +215,16 @@ final class ProjectTransformer implements ClassFileTransformer {
                         && descriptor.equals("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/Object;)V");
                     boolean remove = name.equals("removeObject")
                         && descriptor.equals("(Ljava/lang/String;Ljava/lang/String;)V");
-                    if (!(add || remove) || (access & Opcodes.ACC_STATIC) == 0) return mv;
+                    boolean reload = name.equals("newLoader")
+                        && descriptor.equals("(Ljava/lang/String;)Ljava/lang/ClassLoader;");
+                    if (!(add || remove || reload) || (access & Opcodes.ACC_STATIC) == 0) return mv;
                     return new MethodVisitor(Opcodes.ASM9, mv) {
                         @Override public void visitInsn(int opcode) {
-                            if (opcode == Opcodes.RETURN) {
+                            if (reload && opcode == Opcodes.ARETURN) {
+                                super.visitInsn(Opcodes.DUP);
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, TRACE.getInternalName(),
+                                    "projectLoaderChanged", "(Ljava/lang/ClassLoader;)V", false);
+                            } else if (opcode == Opcodes.RETURN) {
                                 super.visitVarInsn(Opcodes.ALOAD, 0);
                                 super.visitVarInsn(Opcodes.ALOAD, 1);
                                 if (add) super.visitVarInsn(Opcodes.ALOAD, 2);
