@@ -65,7 +65,7 @@ public final class PortableLauncher {
 
     static Path projectPath(Path root) throws IOException {
         Path config = root.resolve("Projekt.txt");
-        String name = Files.exists(config) ? Files.readString(config).replaceFirst("^\\uFEFF", "").strip() : "Liste";
+        String name = Files.exists(config) ? Files.readString(config).replaceFirst("^\\uFEFF", "").strip() : "Kompositum";
         if (name.isEmpty()) throw new IOException("Bitte einen Projektordner in Projekt.txt eintragen.");
         Path project = root.resolve(name).normalize();
         if (!Files.isRegularFile(project.resolve("package.bluej"))

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "portable"
 BLUEJ_URL = "https://github.com/k-pet-group/BlueJ-Greenfoot/releases/download/BLUEJ-RELEASE-6.0.1/BlueJ-windows-6.0.1.zip"
 BLUEJ_SHA = "c2efbb012ff1f5f56caf500d8ee1b00552ddce35bf263fab11e35cc0a4fbb971"
-NAME = "BlueObjects-Portable-0.5.0-win-x64"
+NAME = "BlueObjects-Portable-0.6.0-win-x64"
 
 
 def build(options):
@@ -58,12 +58,12 @@ def build(options):
         subprocess.run([jar, "--create", "--file", str(package / "launcher.jar"), "--main-class",
                         "blueobjects.portable.PortableLauncher", "-C", str(classes), "."], check=True)
 
-        for example in ("Liste", "Verleih"):
+        for example in ("Kompositum", "Liste", "Verleih"):
             shutil.copytree(ROOT / "examples" / example, package / example,
                             ignore=shutil.ignore_patterns("*.class", "*.ctxt", "__SHELL*"))
         starter = (HERE / "BlueObjects.cmd").read_text(encoding="ascii")
         (package / "BlueObjects.cmd").write_bytes(starter.replace("\n", "\r\n").encode("ascii"))
-        (package / "Projekt.txt").write_text("Liste\n", encoding="utf-8")
+        (package / "Projekt.txt").write_text("Kompositum\n", encoding="utf-8")
         shutil.copyfile(HERE / "ANLEITUNG.md", package / "ANLEITUNG.md")
         staged = work / output.name
         with ZipFile(staged, "w", ZIP_DEFLATED, compresslevel=1) as archive:
