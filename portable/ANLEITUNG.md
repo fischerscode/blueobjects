@@ -1,4 +1,4 @@
-# BlueObjects 0.4.0 – BlueJ 6.0.1 (Windows, x64)
+# BlueObjects 0.5.0 – BlueJ 6.0.1 (Windows, x64)
 
 1. ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Java-Installation und Administratorrechte sind nicht nötig.
@@ -7,6 +7,8 @@
 5. **Werkzeuge → Live-Objektdiagramm** öffnen (eigenständiges Fenster).
 
 Neue Objekte erscheinen als wachsende Karten mit einem Plus im Kopf. Konstruktoren sind keine Methoden-Zeilen.
+
+Aktiviere **Werte** und wähle für eine Vorführung ein langsames Tempo. Bei `vorneEinfuegen(5)` fliegen die Zahl und eine Referenz auf den bisherigen ersten Knoten zum neuen Knoten. Die beiden lilafarbenen Referenzmarken zeigen **dasselbe Objekt**: Die Referenz wird kopiert, der Knoten nicht. Bei `laenge()` fließen die Zahlen als Rückgabewerte zurück.
 
 Auf der Objektbank am Listenobjekt ausprobieren:
 

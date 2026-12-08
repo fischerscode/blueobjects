@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "portable"
 BLUEJ_URL = "https://github.com/k-pet-group/BlueJ-Greenfoot/releases/download/BLUEJ-RELEASE-6.0.1/BlueJ-windows-6.0.1.zip"
 BLUEJ_SHA = "c2efbb012ff1f5f56caf500d8ee1b00552ddce35bf263fab11e35cc0a4fbb971"
-NAME = "BlueObjects-Portable-0.4.0-win-x64"
+NAME = "BlueObjects-Portable-0.5.0-win-x64"
 
 
 def build(options):
