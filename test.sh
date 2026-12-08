@@ -10,6 +10,11 @@ mkdir -p "$testdir/project" "$testdir/driver"
 "${JAVA_BIN}javac" --release 21 -g -cp "$testdir/driver" -d "$testdir/project" src/test/fixture/*.java
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.agent.VisibleReachabilityTest
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ui.MethodRowsTest
+if [[ -n ${BLUEJ_LIB:-} ]]; then
+  diagram_cp="$testdir/driver:build/blueobjects.jar:$BLUEJ_LIB/*"
+  "${JAVA_BIN}javac" --release 21 -cp "$diagram_cp" -d "$testdir/driver" src/test/diagram/blueobjects/ui/RouteSpacingTest.java
+  "${JAVA_BIN}java" -cp "$diagram_cp" blueobjects.ui.RouteSpacingTest
+fi
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.AgentIntegrationTest \
   build/blueobjects.jar "$testdir/project" "$testdir/exchange"
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ValueFlowIntegrationTest \

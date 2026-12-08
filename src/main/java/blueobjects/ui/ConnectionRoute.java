@@ -80,28 +80,35 @@ final class ConnectionRoute {
     }
 
     /** A floating marker can reach any side of a card. Reserve space outside it for the arrowhead. */
-    static Curve toCard(Point2D start, Rectangle2D target, List<Rectangle2D> cards) {
+    static Curve toCard(Point2D start, Rectangle2D target, List<Rectangle2D> cards, RouteSpacing spacing) {
         if (target.contains(start) || cards.stream().anyMatch(card -> card.contains(start))) return null;
-        List<Rectangle2D> obstacles = cards.stream().filter(card -> !card.equals(target)).toList();
+        List<Rectangle2D> corridor = new ArrayList<>(cards.stream().filter(card -> !card.equals(target)).toList());
+        List<Rectangle2D> obstacles = List.copyOf(corridor);
         Point2D direct = cardEdge(target,start);
-        if (clears(start,direct,obstacles)) return new Curve(List.of(line(start,direct)));
+        Curve straight = new Curve(List.of(line(start,direct)));
+        if (clears(start,direct,obstacles) && spacing.cost(straight) < 12) return straight;
+        var choice = spacing.new Choice();
+        choice.offer(straight,0,obstacles);
 
-        List<Rectangle2D> corridor = new ArrayList<>(obstacles);
-        corridor.add(new Rectangle2D(target.getMinX()+.5,target.getMinY()+.5,target.getWidth()-1,target.getHeight()-1));
+        corridor.add(inset(target));
         double x = clamp(start.getX(),target.getMinX()+12,target.getMaxX()-12);
         double y = clamp(start.getY(),target.getMinY()+12,target.getMaxY()-12);
-        List<Point2D> best = null;
-        double distance = Double.POSITIVE_INFINITY;
         for (Point2D end : List.of(new Point2D(target.getMinX(),y),new Point2D(target.getMaxX(),y),
                 new Point2D(x,target.getMinY()),new Point2D(x,target.getMaxY()))) {
             Point2D approach = end.add(end.getX()==target.getMinX() ? -14 : end.getX()==target.getMaxX() ? 14 : 0,
                 end.getY()==target.getMinY() ? -14 : end.getY()==target.getMaxY() ? 14 : 0);
-            List<Point2D> route = detour(start,approach,end,corridor);
-            if (route == null) continue;
-            double length = length(route);
-            if (length < distance) { best = route; distance = length; }
+            if (clears(start,approach,corridor))
+                choice.offer(fitCorners(List.of(start,approach,end),corridor),16,corridor);
+            else {
+                List<Point2D> route = detour(start,approach,end,corridor);
+                if (route != null) choice.offer(fitCorners(route,corridor),16,corridor);
+            }
         }
-        return best == null ? null : fitCorners(best,corridor);
+        return choice.best();
+    }
+
+    static Rectangle2D inset(Rectangle2D card) {
+        return new Rectangle2D(card.getMinX()+.5,card.getMinY()+.5,card.getWidth()-1,card.getHeight()-1);
     }
 
     private static List<Point2D> detour(Point2D start, Point2D approach, Point2D end, List<Rectangle2D> cards) {
@@ -136,27 +143,32 @@ final class ConnectionRoute {
         return Math.max(min,Math.min(max,value));
     }
 
-    static Curve aroundCards(Curve direct, List<Rectangle2D> cards) {
+    static void offerHorizontalLanes(RouteSpacing.Choice choice, Curve direct, double preference,
+                                     List<Rectangle2D> cards) {
         Point2D start = direct.a(), end = direct.d();
         double direction = Math.signum(end.getX()-start.getX());
-        if (cards.isEmpty() || Math.abs(end.getX()-start.getX()) < 50 || clears(direct,cards)) return direct;
-
+        choice.offer(direct,preference,cards);
+        if (Math.abs(end.getX()-start.getX()) < 50) return;
         Point2D exit = start.add(direction*22,0), entrance = end.add(-direction*22,0);
-        List<Point2D> best = null;
-        double bestLength = Double.POSITIVE_INFINITY;
-        double spacing = 14 + Math.floorMod(Math.round(start.getY()),3)*4;
+        double center = (start.getY()+end.getY())/2;
+        for (double offset : new double[]{0,-22,22,-44,44})
+            offerLane(choice,start,end,exit,entrance,center+offset,preference,cards);
+        double left = Math.min(exit.getX(),entrance.getX()), right = Math.max(exit.getX(),entrance.getX());
         for (Rectangle2D card : cards) {
-            for (double y : new double[]{card.getMinY()-spacing,card.getMaxY()+spacing}) {
-                List<Point2D> route = List.of(start,exit,new Point2D(exit.getX(),y),
-                    new Point2D(entrance.getX(),y),entrance,end);
-                double length = Math.abs(y-start.getY()) + Math.abs(y-end.getY());
-                if (length < bestLength && clears(route,cards)) {
-                    best = route;
-                    bestLength = length;
-                }
+            if (card.getMaxX() <= left || card.getMinX() >= right) continue;
+            for (double margin : new double[]{14,32,50}) {
+                offerLane(choice,start,end,exit,entrance,card.getMinY()-margin,preference,cards);
+                offerLane(choice,start,end,exit,entrance,card.getMaxY()+margin,preference,cards);
             }
         }
-        return best == null ? direct : fitCorners(best,cards);
+    }
+
+    private static void offerLane(RouteSpacing.Choice choice, Point2D start, Point2D end,
+                                  Point2D exit, Point2D entrance, double y, double preference,
+                                  List<Rectangle2D> cards) {
+        List<Point2D> route = List.of(start,exit,new Point2D(exit.getX(),y),
+            new Point2D(entrance.getX(),y),entrance,end);
+        if (clears(route,cards)) choice.offer(fitCorners(route,cards),preference+20,cards);
     }
 
     private static Curve fitCorners(List<Point2D> route, List<Rectangle2D> cards) {
@@ -188,7 +200,7 @@ final class ConnectionRoute {
         return true;
     }
 
-    private static boolean clears(Point2D a, Point2D b, List<Rectangle2D> cards) {
+    static boolean clears(Point2D a, Point2D b, List<Rectangle2D> cards) {
         double x = Math.min(a.getX(),b.getX()), y = Math.min(a.getY(),b.getY());
         double w = Math.max(.1,Math.abs(a.getX()-b.getX())), h = Math.max(.1,Math.abs(a.getY()-b.getY()));
         for (Rectangle2D card : cards) if (card.intersects(x,y,w,h)) return false;

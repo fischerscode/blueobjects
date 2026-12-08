@@ -27,6 +27,7 @@ final class DiagramCanvas extends Canvas {
         UNREACHABLE = Color.web("#EDEDF0"), UNREACHABLE_OUTLINE = Color.web("#85858B");
     private final Map<Long, Point2D> positions = new LinkedHashMap<>();
     private final Map<SideWire, Curve> wirePaths = new HashMap<>();
+    private RouteSpacing routeSpacing;
     private List<Rectangle2D> routeObstacles;
     private Curve returnRoute;
     private boolean returnRouteComputed;
@@ -147,8 +148,13 @@ final class DiagramCanvas extends Canvas {
     void fitAll() {
         Rectangle2D bounds = null;
         for (long id : nodes.keySet()) bounds = union(bounds,cardBounds(id));
-        if (bounds != null) camera.fit(bounds,viewportWidth,viewportHeight,1.1);
-        else camera.reset();
+        if (bounds == null) {
+            camera.reset();
+            return;
+        }
+        wireSpacing();
+        for (Curve curve : wirePaths.values()) bounds = includeRoute(bounds,curve);
+        camera.fit(bounds,viewportWidth,viewportHeight,1.1);
     }
 
     private boolean focusAction() {
@@ -161,13 +167,8 @@ final class DiagramCanvas extends Canvas {
         for (long target : transferredParameters) bounds = union(bounds,cardBounds(target));
         for (ArgumentOrigin argument : frame.origins().arguments())
             bounds = union(bounds,cardBounds(argument.binding().object()));
-        if (frame.kind() == Kind.EXIT) {
-            Curve route = returnCurve();
-            if (route != null) for (var segment : route.segments()) {
-                for (Point2D point : List.of(segment.a(),segment.b(),segment.c(),segment.d()))
-                    bounds = union(bounds,new Rectangle2D(point.getX(),point.getY(),0,0));
-            }
-        }
+        if (frame.kind() == Kind.EXIT) bounds = includeRoute(bounds,returnCurve());
+        if (frame.kind() == Kind.ENTER && origin != null) bounds = includeRoute(bounds,bindingCurve(origin,frame.to()));
         if (showValues) {
             for (TransferValue value : frame.transfer().values())
                 if (value.reference() != 0) bounds = union(bounds,cardBounds(value.reference()));
@@ -181,6 +182,17 @@ final class DiagramCanvas extends Canvas {
         if (bounds == null) return false;
         camera.fit(bounds,viewportWidth,viewportHeight,1.28);
         return true;
+    }
+
+    private static Rectangle2D includeRoute(Rectangle2D bounds, Curve route) {
+        if (route == null) return bounds;
+        for (var segment : route.segments()) {
+            for (int i=0; i<=8; i++) {
+                Point2D point = segment.at(i/8d);
+                bounds = union(bounds,new Rectangle2D(point.getX(),point.getY(),0,0));
+            }
+        }
+        return bounds;
     }
 
     private static Rectangle2D union(Rectangle2D a, Rectangle2D b) {
@@ -523,57 +535,101 @@ final class DiagramCanvas extends Canvas {
         return showMethods ? methodsStart(n) + Math.max(n.methods().size() + 1, methods(n).size()) * METHOD + PAD : height(n);
     }
     private Curve reference(Node from, int row, Node target) {
-        Point2D p = positions.get(from.id()), q = positions.get(target.id());
-        double sy = p.getY() + HEADER + row * FIELD + FIELD / 2;
-        double ty = q.getY() + HEADER / 2;
-        return sideCurve(p, q, sy, ty);
+        return sideCurve(fieldWire(from.id(),row,target.id()));
     }
 
-    private record SideWire(Point2D source, Point2D target, double startY, double endY) {}
+    private record SideWire(long source, long target, double row, double headerOffset) {}
 
-    private Curve sideCurve(Point2D p, Point2D q, double sy, double ty) {
-        return wirePaths.computeIfAbsent(new SideWire(p,q,sy,ty), this::routeSideWire);
+    private static SideWire fieldWire(long source, int row, long target) {
+        return new SideWire(source,target,HEADER+(row+.5)*FIELD,HEADER/2);
     }
 
-    private Curve routeSideWire(SideWire wire) {
-        Point2D p = wire.source(), q = wire.target();
-        double sy = wire.startY(), ty = wire.endY();
-        if (Math.abs(p.getX()-q.getX()) < W * .8) {
-            double sx=p.getX()+W, tx=q.getX()+W;
-            Curve right = new Curve(new Point2D(sx,sy), new Point2D(sx+72,sy),
-                new Point2D(tx+72,ty), new Point2D(tx,ty));
-            List<Rectangle2D> obstacles = otherCards(p,q);
-            if (ConnectionRoute.clears(right,obstacles)) return right;
-            sx=p.getX(); tx=q.getX();
-            Curve left = new Curve(new Point2D(sx,sy), new Point2D(sx-72,sy),
-                new Point2D(tx-72,ty), new Point2D(tx,ty));
-            return ConnectionRoute.clears(left,obstacles) ? left : right;
+    private SideWire methodWire(long source, Point2D row, long target) {
+        return new SideWire(source,target,row.getY()-positions.get(source).getY(),HEADER*.72);
+    }
+
+    private Curve sideCurve(SideWire wire) {
+        RouteSpacing spacing = wireSpacing();
+        return wirePaths.computeIfAbsent(wire,key -> routeSideWire(key,spacing));
+    }
+
+    private RouteSpacing wireSpacing() {
+        if (routeSpacing != null) return routeSpacing;
+        routeSpacing = new RouteSpacing();
+        for (long id : nodes.keySet().stream().sorted().toList()) {
+            List<Field> fields = nodes.get(id).fields();
+            for (int i=0; i<fields.size(); i++) {
+                long target = fields.get(i).target();
+                if (nodes.containsKey(target)) reserve(fieldWire(id,i,target));
+            }
         }
-        boolean right = q.getX() >= p.getX();
-        double sx = p.getX() + (right ? W : 0), tx = q.getX() + (right ? 0 : W);
-        double bend = Math.max(52, Math.abs(tx-sx)*.45);
-        Curve direct = new Curve(new Point2D(sx,sy), new Point2D(sx+(right?bend:-bend),sy),
-            new Point2D(tx+(right?-bend:bend),ty), new Point2D(tx,ty));
-        if (Math.abs(tx-sx) < 50) return direct;
+        if (showMethods) {
+            Set<SideWire> methods = new TreeSet<>(Comparator.comparingLong(SideWire::source)
+                .thenComparingDouble(SideWire::row).thenComparingLong(SideWire::target));
+            for (Activity activity : frame.activities()) {
+                Point2D row = methodPoint(activity.object(),activity.method());
+                if (row == null) continue;
+                for (MethodReference reference : activity.references())
+                    if (nodes.containsKey(reference.target())) methods.add(methodWire(activity.object(),row,reference.target()));
+            }
+            methods.forEach(this::reserve);
+        }
+        return routeSpacing;
+    }
+
+    private void reserve(SideWire wire) {
+        Curve route = routeSideWire(wire,routeSpacing);
+        wirePaths.put(wire,route);
+        routeSpacing.reserve(route);
+    }
+
+    private Curve routeSideWire(SideWire wire, RouteSpacing spacing) {
+        Point2D p = positions.get(wire.source()), q = positions.get(wire.target());
+        double sy = p.getY()+wire.row(), ty = q.getY()+wire.headerOffset();
+        Rectangle2D source = cardBounds(wire.source()), target = cardBounds(wire.target());
         List<Rectangle2D> obstacles = new ArrayList<>();
-        for (var entry : positions.entrySet()) {
-            Point2D position = entry.getValue();
-            if (position == p || position == q) continue;
-            Rectangle2D obstacle = cardBounds(entry.getKey());
-            if (obstacle.getMaxX() < Math.min(sx,tx) || obstacle.getMinX() > Math.max(sx,tx)) continue;
-            obstacles.add(new Rectangle2D(obstacle.getMinX()-6,obstacle.getMinY()-6,
-                obstacle.getWidth()+12,obstacle.getHeight()+12));
+        for (Rectangle2D card : cards()) {
+            if (card.equals(source) || card.equals(target)) continue;
+            obstacles.add(new Rectangle2D(card.getMinX()-6,card.getMinY()-6,card.getWidth()+12,card.getHeight()+12));
         }
-        return ConnectionRoute.aroundCards(direct,obstacles);
+        obstacles.add(ConnectionRoute.inset(source));
+        if (wire.source()!=wire.target()) obstacles.add(ConnectionRoute.inset(target));
+        var choice = spacing.new Choice();
+        boolean right = q.getX() >= p.getX();
+        boolean facing = Math.abs(q.getX()-p.getX()) >= W+12;
+        Curve preferred = sideBend(p,q,sy,ty,facing ? right : true, facing ? !right : true,0);
+        choice.offer(preferred,0,obstacles);
+        if (choice.best() != null && spacing.cost(preferred) < 1) return preferred;
+        for (double offset : new double[]{0,-12,12,-24,24}) {
+            double header = wire.headerOffset()+offset;
+            if (header < 9 || header > HEADER-9) continue;
+            double end = q.getY()+header, adjustment = Math.abs(offset)*.8;
+            if (facing) {
+                Curve direct = sideBend(p,q,sy,end,right,!right,0);
+                choice.offer(direct,adjustment,obstacles);
+                if (Math.abs(offset) <= 12) ConnectionRoute.offerHorizontalLanes(choice,direct,adjustment,obstacles);
+            } else {
+                for (double bend : new double[]{0,26,52,78}) {
+                    choice.offer(sideBend(p,q,sy,end,true,true,bend),adjustment,obstacles);
+                    choice.offer(sideBend(p,q,sy,end,false,false,bend),adjustment+10,obstacles);
+                }
+            }
+        }
+        return choice.best() == null ? preferred : choice.best();
     }
 
-    private List<Rectangle2D> otherCards(Point2D source, Point2D target) {
-        return positions.entrySet().stream().filter(e -> e.getValue()!=source && e.getValue()!=target)
-            .map(e -> cardBounds(e.getKey())).toList();
+    private static Curve sideBend(Point2D p, Point2D q, double sy, double ty, boolean sourceRight,
+                                  boolean targetRight, double extraBend) {
+        double sx = p.getX()+(sourceRight ? W : 0), tx = q.getX()+(targetRight ? W : 0);
+        double gap = Math.abs(tx-sx);
+        double bend = sourceRight == targetRight ? 72+extraBend : Math.min(gap*.75,Math.max(52,gap*.45));
+        return new Curve(new Point2D(sx,sy),new Point2D(sx+(sourceRight ? bend : -bend),sy),
+            new Point2D(tx+(targetRight ? bend : -bend),ty),new Point2D(tx,ty));
     }
 
     private void invalidateRoutes() {
         wirePaths.clear();
+        routeSpacing = null;
         routeObstacles = null;
         returnRoute = null;
         returnRouteComputed = false;
@@ -594,7 +650,6 @@ final class DiagramCanvas extends Canvas {
             }
             Point2D row = methodPoint(activity.object(), activity.method());
             if (row == null || (activity.object() == birthObject && reveal < .45)) continue;
-            Point2D source = positions.get(activity.object());
             Color color = activity.running() ? ACTION : MUTED;
             Map<Long, List<MethodReference>> byTarget = new LinkedHashMap<>();
             for (MethodReference reference : activity.references()) {
@@ -605,9 +660,7 @@ final class DiagramCanvas extends Canvas {
             }
             for (var entry : byTarget.entrySet()) {
                 long id = entry.getKey();
-                Point2D target = positions.get(id);
-                // Land below attribute wires to distinguish the two kinds of references.
-                Curve curve = sideCurve(source, target, row.getY(), target.getY() + HEADER * .72);
+                Curve curve = sideCurve(methodWire(activity.object(),row,id));
                 if (!drawn.add(curve)) continue;
                 boolean written = frame.kind() == Kind.LOCAL_WRITE && activity.thread() == frame.thread()
                     && activity.running() && activity.method().equals(frame.method())
@@ -699,7 +752,7 @@ final class DiagramCanvas extends Canvas {
         boolean retract = hasOld && progress < split;
         if (retract) {
             Node target = nodes.get(frame.previousTarget());
-            Curve old = target != null ? reference(source, row, target) : previousWire;
+            Curve old = previousWire != null ? previousWire : target != null ? reference(source,row,target) : null;
             return old == null ? null : new RewireVisual(old, 1-smooth(progress/split), true);
         }
         if (hasNew) {
@@ -736,11 +789,10 @@ final class DiagramCanvas extends Canvas {
             if (caller.object() == 0) {
                 Point2D start = detachedMethodAnchor(caller);
                 if (start == null) return null;
-                return ConnectionRoute.toCard(start,cardBounds(targetId),cards());
+                return ConnectionRoute.toCard(start,cardBounds(targetId),cards(),wireSpacing());
             }
             Point2D row = methodPoint(caller.object(),caller.method());
-            Point2D end = positions.get(targetId);
-            return row == null ? null : sideCurve(positions.get(caller.object()),end,row.getY(),end.getY()+HEADER*.72);
+            return row == null ? null : sideCurve(methodWire(caller.object(),row,targetId));
         }
         return null;
     }
@@ -768,24 +820,37 @@ final class DiagramCanvas extends Canvas {
         if (frame.from() == frame.to()) return null;
         Rectangle2D from = cardBounds(frame.from()), to = cardBounds(frame.to());
         if (from == null || to == null) return null;
-        double space = 2*RETURN_PORT_GAP + 12;
-        if (from.getMaxX()+space <= to.getMinX()) returnRoute = routeReturn(from,to,true,false);
-        else if (to.getMaxX()+space <= from.getMinX()) returnRoute = routeReturn(from,to,false,true);
-        if (returnRoute == null) {
-            Curve left = routeReturn(from,to,false,false), right = routeReturn(from,to,true,true);
-            returnRoute = right == null || (left != null && left.length() <= right.length()) ? left : right;
+        List<Rectangle2D> leadObstacles = cards().stream()
+            .map(card -> card.equals(from) || card.equals(to) ? ConnectionRoute.inset(card) : card).toList();
+        var choice = wireSpacing().new Choice();
+        for (double offset : new double[]{0,18,36,54,72,90,108,126}) {
+            double gap = RETURN_PORT_GAP+offset;
+            double space = 2*gap+12;
+            if (from.getMaxX()+space <= to.getMinX())
+                offerReturn(choice,from,to,true,false,gap,offset*2,leadObstacles);
+            else if (to.getMaxX()+space <= from.getMinX())
+                offerReturn(choice,from,to,false,true,gap,offset*2,leadObstacles);
+            offerReturn(choice,from,to,false,false,gap,18+offset*1.5,leadObstacles);
+            offerReturn(choice,from,to,true,true,gap,18+offset*1.5,leadObstacles);
         }
+        returnRoute = choice.best();
         return returnRoute;
     }
 
-    private Curve routeReturn(Rectangle2D from, Rectangle2D to, boolean fromRight, boolean toRight) {
-        Point2D start = returnPort(from,methodPoint(frame.from(),frame.method()).getY(),fromRight);
-        Point2D end = returnPort(to,methodPoint(frame.to(),frame.caller()).getY(),toRight);
-        return ConnectionRoute.between(start,end,cards());
-    }
-
-    private static Point2D returnPort(Rectangle2D card, double y, boolean right) {
-        return new Point2D(right ? card.getMaxX()+RETURN_PORT_GAP : card.getMinX()-RETURN_PORT_GAP,y);
+    private void offerReturn(RouteSpacing.Choice choice, Rectangle2D from, Rectangle2D to,
+                             boolean fromRight, boolean toRight, double gap, double penalty,
+                             List<Rectangle2D> leadObstacles) {
+        Point2D start = new Point2D(fromRight ? from.getMaxX()+gap : from.getMinX()-gap,
+            methodPoint(frame.from(),frame.method()).getY());
+        Point2D end = new Point2D(toRight ? to.getMaxX()+gap : to.getMinX()-gap,
+            methodPoint(frame.to(),frame.caller()).getY());
+        // The horizontal leads must be clear as well as the animated middle section.
+        if (ConnectionRoute.clears(returnRowEdge(from,start),start,leadObstacles)
+                && ConnectionRoute.clears(end,returnRowEdge(to,end),leadObstacles)) {
+            // Side corridors also need room next to the marker for its value badge.
+            double badgeOffset = fromRight == toRight ? (fromRight ? 25 : -25) : 0;
+            choice.offer(ConnectionRoute.between(start,end,cards()),penalty,cards(),badgeOffset);
+        }
     }
 
     private void drawReturnLeads(GraphicsContext g, Curve path) {
@@ -1025,7 +1090,7 @@ final class DiagramCanvas extends Canvas {
     }
 
     private void drawFloatingReference(GraphicsContext g, Point2D anchor, Rectangle2D target, Color color) {
-        Curve route = ConnectionRoute.toCard(anchor,target,cards());
+        Curve route = ConnectionRoute.toCard(anchor,target,cards(),wireSpacing());
         if (route == null) {
             drawOriginRing(g,ConnectionRoute.cardEdge(target,anchor));
             return;

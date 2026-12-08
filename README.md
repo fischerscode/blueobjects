@@ -36,6 +36,7 @@ Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
 
 - Objektkarten tragen die tatsächlichen Namen der BlueJ-Objektbank. Für intern entstandene Objekte werden stabile, typbezogene Namen wie `knoten1`, `knoten2` und `abschluss1` vergeben. Explizite Objektbanknamen haben Vorrang.
 - Attribute und String-/Primitive-Werte stehen direkt in der Karte. Objektbeziehungen erscheinen als gerichtete Kabel.
+- Benachbarte Pfeile suchen freie Spuren. Mehrere Referenzen auf dieselbe Karte können an verschiedenen Stellen ankommen. Bei engem Platz bleiben kurze Kreuzungen möglich.
 - **Objekterzeugung:** Beim Initialisieren zeigt ein kleiner Kreis für `this` auf die neue Karte. Erst nach erfolgreichem Abschluss zeigt eine violette Raute den Referenzwert des `new`-Ausdrucks. Bei der Zuweisung übernimmt der tatsächliche Speicherplatz den Pfeil. Das Objektbanksymbol erscheint beim Eintragen in BlueJ. Konstruktoraufrufe über `this(...)` oder `super(...)` gehören zur selben Karte.
 - Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
 - Ein blauer Punkt fließt zum Empfänger. Sein Weg folgt dem tatsächlich gelesenen Feld oder der lokalen Variable, auch bei Aufrufen mit Argumenten. Wo die Herkunft offenbleibt, zeigt ein neutraler Weg den Aufruf zwischen den beteiligten Karten. Die Rückkehr verbindet die Methodenreihen über einen Weg außerhalb der Karten.
