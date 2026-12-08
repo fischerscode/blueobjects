@@ -1,4 +1,4 @@
-# BlueObjects 1.0.0 für BlueJ 6.0.1 (Windows, x64)
+# BlueObjects 1.1.0 für BlueJ 6.0.1 (Windows, x64)
 
 1. Das ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Eine separate Java-Installation und Administratorrechte sind nicht nötig.
