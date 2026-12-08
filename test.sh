@@ -9,5 +9,6 @@ mkdir -p "$testdir/project" "$testdir/driver"
 "${JAVA_BIN}javac" --release 21 -cp build/blueobjects.jar -d "$testdir/driver" $(find src/test/java -name "*.java")
 "${JAVA_BIN}javac" --release 21 -cp "$testdir/driver" -d "$testdir/project" src/test/fixture/*.java
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.agent.VisibleReachabilityTest
+"${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ui.MethodRowsTest
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.AgentIntegrationTest \
   build/blueobjects.jar "$testdir/project" "$testdir/exchange"

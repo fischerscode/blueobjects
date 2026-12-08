@@ -20,6 +20,10 @@ public final class MethodNames {
         return paren < 0 ? signature : signature.substring(signature.lastIndexOf('.', paren) + 1);
     }
 
+    public static boolean isConstructor(String signature) {
+        return memberKey(signature).startsWith("<init>(");
+    }
+
     public static String display(String signature) {
         int paren = signature.indexOf('(');
         if (paren < 0) return signature;

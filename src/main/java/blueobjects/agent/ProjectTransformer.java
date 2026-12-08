@@ -57,8 +57,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                             else loadThis();
                             String[] params = Arrays.stream(Type.getArgumentTypes(descriptor))
                                 .map(Type::getClassName).toArray(String[]::new);
-                            push(MethodNames.signature(name.replace('/', '.'),
-                                method.equals("<init>") ? "new" : method, params));
+                            push(MethodNames.signature(name.replace('/', '.'), method, params));
                             invokeStatic(TRACE, ENTER);
                             mark(start);
                             entered = true;

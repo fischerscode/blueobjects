@@ -1,6 +1,7 @@
 package blueobjects;
 
 import blueobjects.protocol.Wire;
+import blueobjects.protocol.MethodNames;
 import blueobjects.protocol.Wire.*;
 import java.nio.file.*;
 import java.util.*;
@@ -43,7 +44,7 @@ public class AgentIntegrationTest {
             while (first.kind() != Kind.ENTER || first.to() != a.id()) {
                 seq = first.sequence(); control(session, seq, 180); first = await(session, seq);
             }
-            check(first.kind() == Kind.ENTER && first.to() == a.id(), "First call should enter a.rewire");
+            check(first.kind() == Kind.ENTER && first.to() == a.id(), "First call should enter a.makeReplacement");
             Thread.sleep(250);
             check(Wire.readFrame(session.resolve("frame")).sequence() == first.sequence(),
                 "Program must wait until animation acknowledged");
@@ -51,13 +52,16 @@ public class AgentIntegrationTest {
             seq = first.sequence();
             control(session, seq, 180);
             boolean transfer = false, back = false, exceptionExit = false, implicitExit = false;
-            List<Frame> rewires = new ArrayList<>(), entries = new ArrayList<>();
+            List<Frame> rewires = new ArrayList<>(), entries = new ArrayList<>(), creationEvents = new ArrayList<>();
             if (first.kind() == Kind.REWIRE) rewires.add(first);
             long deadline = System.nanoTime() + 10_000_000_000L;
             while (!Files.exists(project.resolve("done")) && System.nanoTime() < deadline) {
                 Frame f = await(session, seq);
                 if (f.kind() == Kind.REWIRE && f.from() == a.id()) rewires.add(f);
                 if (f.kind() == Kind.ENTER) entries.add(f);
+                if (f.kind() == Kind.CREATE || f.kind() == Kind.CONSTRUCTOR_EXIT) creationEvents.add(f);
+                if (f.kind()==Kind.ENTER || f.kind()==Kind.EXIT)
+                    check(!MethodNames.isConstructor(f.method()), "Constructor is not an ordinary method event");
                 if (f.kind() == Kind.ENTER && f.from() == a.id() && f.to() == b.id()) {
                     transfer = true;
                     check(f.caller().endsWith(".forward()"), "Caller method must be identified");
@@ -75,6 +79,15 @@ public class AgentIntegrationTest {
                 && rewires.get(2).previousTarget()==0 && rewires.get(2).to()==b.id(),
                 "Reference changes must contain both old and new real object identities");
             check(rewires.stream().allMatch(f -> f.field().endsWith(".next")), "Reference field identity");
+            List<Frame> births = creationEvents.stream().filter(f -> f.kind()==Kind.CREATE && f.to()==replacement).toList();
+            check(births.size()==1 && births.get(0).from()==a.id() && births.get(0).caller().endsWith(".makeReplacement()"),
+                "Creation of a subclass with this/super chaining must be one event from its creator");
+            check(node(births.get(0), replacement).visiblyReachable(), "Object under construction is rooted");
+            check(creationEvents.stream().anyMatch(f -> f.kind()==Kind.CONSTRUCTOR_EXIT && f.from()==replacement
+                && node(f,replacement).fields().stream().anyMatch(field -> field.name().equals("number") && field.value().equals("30"))),
+                "Constructor exit should refresh initialized attributes");
+            check(creationEvents.stream().anyMatch(f -> f.kind()==Kind.CREATE && f.from()==0 && f.to()!=replacement),
+                "Creation from static/BlueJ entry point has no object creator");
             check(!node(rewires.get(0), b.id()).visiblyReachable(), "Detached object should be grey even while a local variable retains it");
             check(node(rewires.get(0), replacement).visiblyReachable(), "New target should become reachable");
             check(!node(rewires.get(1), replacement).visiblyReachable(), "Removing the link should gray the replacement");
@@ -124,7 +137,7 @@ public class AgentIntegrationTest {
             Files.deleteIfExists(session.resolve("control"));
             Files.createFile(project.resolve("quit"));
             check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "VM failed to stop");
-            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, release on close, original speed, bench names, generated names, method inventory, String values, rewires, visible reachability, manual garbage collection");
+            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, release on close, original speed, bench names, generated names, method inventory, String values, rewires, visible reachability, manual garbage collection, distinct object creation and chained constructors");
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();

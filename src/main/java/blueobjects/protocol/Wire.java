@@ -15,13 +15,13 @@ public final class Wire {
     public static final int MIN_DELAY = 100;
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
-    public static final int VERSION = 4;
+    public static final int VERSION = 5;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
                        boolean visiblyReachable) {}
     public record Activity(long thread, long object, String method, boolean running) {}
-    public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE }
+    public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE, CREATE, CONSTRUCTOR_EXIT }
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                         long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
                         String gcCompleted) {}

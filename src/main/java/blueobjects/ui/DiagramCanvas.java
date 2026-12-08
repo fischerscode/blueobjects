@@ -25,6 +25,7 @@ final class DiagramCanvas extends Canvas {
     private Map<Long, Node> nodes = new LinkedHashMap<>();
     private Frame frame;
     private Curve previousWire;
+    private long birthObject;
     private Set<Long> previouslyReachable = Set.of();
     private final Tooltip unreachableHint = new Tooltip(
         "Ohne sichtbare Wurzel (Objektbank/aktive Methoden). Andere Referenzen können das Objekt noch halten.");
@@ -98,7 +99,7 @@ final class DiagramCanvas extends Canvas {
         viewportWidth = w; viewportHeight = h; extent(); draw();
     }
     void reset() {
-        frame = null; previousWire = null; previouslyReachable = Set.of();
+        frame = null; previousWire = null; birthObject = 0; previouslyReachable = Set.of();
         hoveredId = 0; setUnreachableHint(false); positions.clear(); nodes.clear(); dragging = 0; extent(); draw();
     }
     void setShowMethods(boolean show) {
@@ -107,6 +108,7 @@ final class DiagramCanvas extends Canvas {
         else { extent(); draw(); }
     }
     void setFrame(Frame f, double p) {
+        birthObject = f.kind() == Kind.CREATE && !nodes.containsKey(f.to()) ? f.to() : 0;
         previousWire = null;
         previouslyReachable = f.kind() == Kind.REWIRE
             ? new HashSet<>(nodes.values().stream().filter(Node::visiblyReachable).map(Node::id).toList())
@@ -125,7 +127,7 @@ final class DiagramCanvas extends Canvas {
         for (Node node : graphOrder()) positions.computeIfAbsent(node.id(), id -> allocate(node));
         setAccessibleText("Objektdiagramm: " + String.join(", ", nodes.values().stream()
             .map(n -> n.name() + " : " + simpleType(n.type())
-                + (n.visiblyReachable() ? "" : " (ohne sichtbare Wurzel)")).toList()));
+                + (constructing(n) ? " (wird initialisiert)" : n.visiblyReachable() ? "" : " (ohne sichtbare Wurzel)")).toList()));
         updateHoverHint();
         extent(); draw();
     }
@@ -206,18 +208,29 @@ final class DiagramCanvas extends Canvas {
     }
 
     private List<String> methods(Node n) {
-        Set<String> methods = new LinkedHashSet<>(n.methods());
-        if (frame != null) {
-            for (Activity activity : frame.activities())
-                if (activity.object() == n.id()) methods.add(activity.method());
-            if (isCall()) {
-                long callee = frame.kind() == Kind.ENTER ? frame.to() : frame.from();
-                long caller = frame.kind() == Kind.ENTER ? frame.from() : frame.to();
-                if (callee == n.id() && !frame.method().isEmpty()) methods.add(frame.method());
-                if (caller == n.id() && !frame.caller().isEmpty()) methods.add(frame.caller());
-            }
-        }
-        return List.copyOf(methods);
+        return MethodRows.visible(n, frame);
+    }
+
+    private boolean constructing(Node node) {
+        if (frame == null) return false;
+        if (frame.kind() == Kind.CONSTRUCTOR_EXIT && frame.from() == node.id() && progress < 1) return true;
+        return frame.activities().stream().anyMatch(a ->
+            a.object() == node.id() && MethodNames.isConstructor(a.method()));
+    }
+
+    private boolean birthAnimating() {
+        return birthObject != 0 && frame != null && frame.kind() == Kind.CREATE && progress < 1
+            && nodes.containsKey(birthObject);
+    }
+
+    private boolean hasCreator() {
+        return birthAnimating() && frame.from() != birthObject && nodes.containsKey(frame.from());
+    }
+
+    private double birthReveal() {
+        if (!birthAnimating()) return 1;
+        double start = hasCreator() ? .38 : .08;
+        return smooth(Math.max(0, Math.min(1, (progress-start)/(.85-start))));
     }
 
     private double methodsStart(Node n) { return HEADER + n.fields().size() * FIELD + PAD; }
@@ -332,6 +345,51 @@ final class DiagramCanvas extends Canvas {
         return new Curve(a, new Point2D(a.getX(),y), new Point2D(d.getX(),y), d);
     }
 
+    private Curve creationCurve() {
+        if (!hasCreator()) return null;
+        Point2D from = positions.get(frame.from()), to = positions.get(birthObject);
+        if (from == null || to == null) return null;
+        Point2D method = methodPoint(frame.from(), frame.caller());
+        boolean right = to.getX() >= from.getX();
+        Point2D a = new Point2D(from.getX() + (right ? W : 0),
+            method == null ? from.getY() + HEADER/2 : method.getY());
+        Point2D d = to.add(W/2, HEADER/2);
+        double bend = Math.max(60, Math.abs(d.getX()-a.getX())*.45);
+        return new Curve(a, a.add(right ? bend : -bend,0), d.add(right ? -bend : bend,-35),d);
+    }
+
+    private void drawBirthCard(GraphicsContext g, Node node, double reveal) {
+        if (reveal <= 0) return;
+        Point2D center = positions.get(node.id()).add(W/2, HEADER/2);
+        double scale = .24 + .76*reveal;
+        g.save();
+        g.translate(center.getX(), center.getY());
+        g.scale(scale,scale);
+        g.translate(-center.getX(), -center.getY());
+        g.setGlobalAlpha(.25 + .75*reveal);
+        card(g,node);
+        g.restore();
+    }
+
+    private void drawBirthMarker(GraphicsContext g, double reveal, Curve creation) {
+        if (!birthAnimating()) return;
+        Point2D center = positions.get(birthObject).add(W/2, HEADER/2);
+        if (reveal < .65) {
+            g.save();
+            g.setGlobalAlpha(1-reveal/.65);
+            double radius=14+6*Math.sin(Math.PI*Math.min(1,progress/.55));
+            g.setFill(Color.WHITE);
+            g.fillOval(center.getX()-radius,center.getY()-radius,radius*2,radius*2);
+            g.setStroke(ACTION); g.setLineWidth(2.2);
+            g.strokeOval(center.getX()-radius,center.getY()-radius,radius*2,radius*2);
+            plus(g,center.getX(),center.getY(),7,ACTION);
+            g.restore();
+        }
+        if (creation != null && progress < .45) {
+            dot(g,creation.at(smooth(progress/.45)),ACTION);
+        }
+    }
+
     private void draw() {
         GraphicsContext g = getGraphicsContext2D();
         double w = getWidth(), h = getHeight();
@@ -354,12 +412,15 @@ final class DiagramCanvas extends Canvas {
             return;
         }
         boolean travelling = isCall() && progress < .70;
+        double reveal = birthReveal();
+        Curve creation = birthAnimating() && progress < .45 ? creationCurve() : null;
         RewireVisual rewire = rewireVisual();
         Curve actual = travelling ? callCurve() : null;
         for (Node node : nodes.values()) {
             for (int i=0; i<node.fields().size(); i++) {
                 Node target = nodes.get(node.fields().get(i).target());
                 if (target == null) continue;
+                if (reveal < .95 && (node.id()==birthObject || target.id()==birthObject)) continue;
                 if (isRewiring() && node.id() == frame.from()
                     && node.fields().get(i).key().equals(frame.field())) continue;
                 Curve curve = reference(node, i, target);
@@ -376,7 +437,12 @@ final class DiagramCanvas extends Canvas {
             if (moving != null) paintCurve(g, moving, eventColor(), 2, true);
         }
         if (rewire != null) partialWire(g, rewire);
-        for (Node node : nodes.values()) card(g, node);
+        if (creation != null) paintCurve(g,creation,ACTION,1.8,true);
+        for (Node node : nodes.values()) {
+            if (birthAnimating() && node.id()==birthObject && reveal < 1) drawBirthCard(g,node,reveal);
+            else card(g,node);
+        }
+        drawBirthMarker(g,reveal,creation);
         if (rewire != null) {
             Point2D start = rewire.curve.a, end = rewire.curve.at(rewire.length);
             g.setStroke(rewire.color()); g.setLineWidth(2.2);
@@ -444,7 +510,8 @@ final class DiagramCanvas extends Canvas {
             String target = frame.kind() == Kind.ENTER ? frame.method() : frame.caller();
             if (running.remove(target)) waiting.add(target);
         }
-        boolean active=!running.isEmpty(), suspended=!waiting.isEmpty() && !active;
+        boolean building=constructing(n);
+        boolean active=!running.isEmpty() || building, suspended=!waiting.isEmpty() && !active;
         boolean orphan=!visiblyReachable(n);
         g.setFill(orphan ? SURFACE : Color.WHITE); g.fillRoundRect(x,y,W,h,12,12);
         g.setFill(active ? SELECTION : orphan ? UNREACHABLE : SURFACE);
@@ -459,7 +526,8 @@ final class DiagramCanvas extends Canvas {
         g.fillText(n.name(),x+13,y+23,W-54);
         g.setFill(MUTED); g.setFont(Font.font("System",13));
         g.fillText(simpleType(n.type()),x+13,y+43,W-49);
-        if (active) gear(g,x+W-23,y+HEADER/2,ACTION);
+        if (building) creationBadge(g,x+W-23,y+HEADER/2);
+        else if (active) gear(g,x+W-23,y+HEADER/2,ACTION);
         else if (suspended) pause(g,x+W-23,y+HEADER/2,MUTED);
         else if (orphan) brokenLink(g,x+W-23,y+HEADER/2);
 
@@ -519,6 +587,18 @@ final class DiagramCanvas extends Canvas {
                 else if (waits) pause(g,x+W-22,ry+METHOD/2,MUTED);
             }
         }
+    }
+
+    private static void plus(GraphicsContext g, double x, double y, double radius, Color color) {
+        g.setStroke(color); g.setLineWidth(1.9);
+        g.strokeLine(x-radius,y,x+radius,y);
+        g.strokeLine(x,y-radius,x,y+radius);
+    }
+
+    private static void creationBadge(GraphicsContext g, double x, double y) {
+        g.setStroke(ACTION); g.setLineWidth(1.8);
+        g.strokeOval(x-10,y-10,20,20);
+        plus(g,x,y,4.5,ACTION);
     }
 
     private static void brokenLink(GraphicsContext g, double x, double y) {

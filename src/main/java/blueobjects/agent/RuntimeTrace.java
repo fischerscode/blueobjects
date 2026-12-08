@@ -56,6 +56,7 @@ public final class RuntimeTrace {
         final long id;
         final String stem;
         String name;
+        boolean creationObserved;
         Tracked(long id, String stem, String name) { this.id = id; this.stem = stem; this.name = name; }
     }
 
@@ -170,9 +171,19 @@ public final class RuntimeTrace {
             var stack = stacks.computeIfAbsent(thread, k -> new ArrayDeque<>());
             Call caller = stack.peek();
             long from = caller == null ? 0 : caller.object;
-            long target = receiver == null ? 0 : id(receiver);
+            Tracked tracked = receiver == null ? null : track(receiver);
+            long target = tracked == null ? 0 : tracked.id;
             stack.push(new Call(target, method));
-            event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "");
+            if (tracked != null && MethodNames.isConstructor(method)) {
+                // Superclass and this(...) constructor bodies share one receiver.
+                // Emit exactly one creation per identity, even across a constructor chain.
+                if (!tracked.creationObserved) {
+                    tracked.creationObserved = true;
+                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "");
+                }
+            } else {
+                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "");
+            }
         } finally { lock.unlock(); }
     }
 
@@ -186,7 +197,8 @@ public final class RuntimeTrace {
             Call caller = stack.peek();
             long target = caller == null ? 0 : caller.object;
             if (stack.isEmpty()) stacks.remove(thread);
-            event(Kind.EXIT, call.object, target, call.method, caller == null ? "" : caller.method, 0, "");
+            Kind kind = MethodNames.isConstructor(call.method) ? Kind.CONSTRUCTOR_EXIT : Kind.EXIT;
+            event(kind, call.object, target, call.method, caller == null ? "" : caller.method, 0, "");
         } finally { lock.unlock(); }
     }
 
@@ -196,13 +208,17 @@ public final class RuntimeTrace {
         control = control();
         if (control == null || control.delay() == 0) return;
         long seq = ++sequence;
+        // A constructor body has no ordinary method-return transfer to animate.
+        // Show its final attributes briefly, without adding another full delay.
+        int duration = kind == Kind.CONSTRUCTOR_EXIT ? Math.max(60, control.delay() / 3) : control.delay();
         try {
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
-                control.delay(), snapshot(kind == Kind.EXIT || kind == Kind.REWIRE ? from : 0), activities(), completedGc));
+                duration, snapshot(kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0),
+                activities(), completedGc));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
-            long deadline = System.nanoTime() + (control.delay() + Wire.LEASE_MS) * 1_000_000L;
+            long deadline = System.nanoTime() + (duration + Wire.LEASE_MS) * 1_000_000L;
             while (System.nanoTime() < deadline) {
                 Control current = control();
                 if (current == null || current.delay() == 0

@@ -9,6 +9,7 @@ public class Scenario {
         String label = "Hallo";
         Counter(int initial) { number = initial; }
         void increase() { number++; }
+        Counter makeReplacement() { return new Child(30); }
         void rewire(Counter target) {
             next = target;
             next = target; // Writing the same reference must not create a new event.
@@ -26,7 +27,8 @@ public class Scenario {
         @Override public int hashCode() { return 1; }
     }
     static class Child extends Counter {
-        Child(int initial) { super(initial); }
+        Child(int initial) { this(initial, false); }
+        private Child(int initial, boolean unused) { super(initial); }
         @Override void increase() { super.increase(); }
     }
 
@@ -40,11 +42,13 @@ public class Scenario {
         Files.writeString(Path.of("ready"), "ready");
         waitFor("go");
         // Several changes between method boundaries, with the final connection unchanged.
-        Counter replacement = new Counter(30);
+        Counter replacement = a.makeReplacement();
         a.rewire(replacement);
         a.rewire(null);
         replacement.increase(); // An active receiver remains visibly rooted.
         a.rewire(b);
+        Counter independent = new Counter(88);
+        java.lang.ref.Reference.reachabilityFence(independent);
         int result = a.forward();
         if (result != 22) throw new AssertionError("Program changed: " + result);
         Files.writeString(Path.of("done"), "done");
