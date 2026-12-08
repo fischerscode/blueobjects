@@ -9,7 +9,7 @@ public final class ProjectVmLauncher {
         try (var loader = new URLClassLoader(new java.net.URL[]{
             Path.of(".").toRealPath().toUri().toURL()
         })) {
-            var scenario = Class.forName("Scenario", true, loader);
+            var scenario = Class.forName(args.length == 0 ? "Scenario" : args[0], true, loader);
             scenario.getMethod("main", String[].class).invoke(null, (Object) new String[0]);
         }
     }

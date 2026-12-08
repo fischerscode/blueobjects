@@ -9,11 +9,14 @@ import java.security.ProtectionDomain;
 import java.nio.file.Path;
 import java.util.Arrays;
 import blueobjects.protocol.MethodNames;
+import blueobjects.protocol.Wire;
 
 final class ProjectTransformer implements ClassFileTransformer {
     private static final Type TRACE = Type.getType(RuntimeTrace.class);
-    private static final Method ENTER = new Method("enter", "(Ljava/lang/Object;Ljava/lang/String;)V");
+    private static final Type OBJECT = Type.getType(Object.class);
+    private static final Method ENTER = new Method("enter", "(Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;II)V");
     private static final Method EXIT = new Method("exit", "()V");
+    private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;Z)V");
     private static final Method BEFORE_REFERENCE = new Method("beforeReferenceWrite", "(Ljava/lang/Object;Ljava/lang/String;)J");
     private static final Method REFERENCE = new Method("referenceWritten", "(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
     private final Path project;
@@ -40,6 +43,7 @@ final class ProjectTransformer implements ClassFileTransformer {
             || !belongsTo(project, domain)) return null;
         try {
             ClassReader reader = new ClassReader(original);
+            var parameterNames = ParameterNames.read(reader);
             // Preserve existing stack-map frames. The new exception handler uses no locals.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
@@ -49,15 +53,37 @@ final class ProjectTransformer implements ClassFileTransformer {
                     MethodVisitor mv = super.visitMethod(access, method, descriptor, signature, exceptions);
                     if ((access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0
                         || method.equals("<clinit>")) return mv;
+                    Type[] arguments = Type.getArgumentTypes(descriptor);
+                    Type returnType = Type.getReturnType(descriptor);
+                    String names = parameterNames.getOrDefault(method + descriptor, "");
                     return new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
                         private final Label start = new Label(), end = new Label(), handler = new Label();
                         private boolean entered;
                         @Override protected void onMethodEnter() {
                             if ((access & Opcodes.ACC_STATIC) != 0) visitInsn(ACONST_NULL);
                             else loadThis();
-                            String[] params = Arrays.stream(Type.getArgumentTypes(descriptor))
-                                .map(Type::getClassName).toArray(String[]::new);
+                            String[] params = Arrays.stream(arguments).map(Type::getClassName).toArray(String[]::new);
                             push(MethodNames.signature(name.replace('/', '.'), method, params));
+                            int count = Math.min(arguments.length, Wire.MAX_TRANSFER_VALUES);
+                            int primitiveMask = 0;
+                            if (count == 0) visitInsn(ACONST_NULL);
+                            else {
+                                push(count);
+                                newArray(OBJECT);
+                                for (int i = 0; i < count; i++) {
+                                    dup();
+                                    push(i);
+                                    loadArg(i);
+                                    if (primitive(arguments[i])) {
+                                        valueOf(arguments[i]);
+                                        primitiveMask |= 1 << i;
+                                    }
+                                    arrayStore(OBJECT);
+                                }
+                            }
+                            push(names);
+                            push(primitiveMask);
+                            push(arguments.length);
                             invokeStatic(TRACE, ENTER);
                             mark(start);
                             entered = true;
@@ -84,7 +110,17 @@ final class ProjectTransformer implements ClassFileTransformer {
                             }
                         }
                         @Override protected void onMethodExit(int opcode) {
-                            if (opcode != ATHROW) invokeStatic(TRACE, EXIT);
+                            if (opcode == ATHROW) return; // the catch-all below keeps the stack balanced
+                            if (opcode == RETURN) {
+                                invokeStatic(TRACE, EXIT);
+                                return;
+                            }
+                            // The original return value stays on the operand stack.
+                            if (returnType.getSize() == 2) dup2(); else dup();
+                            boolean primitive = primitive(returnType);
+                            if (primitive) valueOf(returnType);
+                            push(primitive);
+                            invokeStatic(TRACE, EXIT_VALUE);
                         }
                         @Override public void visitMaxs(int maxStack, int maxLocals) {
                             if (entered) {
@@ -107,6 +143,10 @@ final class ProjectTransformer implements ClassFileTransformer {
             System.err.println("BlueObjects: skipped " + name + " (" + e + ")");
             return null;
         }
+    }
+
+    private static boolean primitive(Type type) {
+        return type.getSort() >= Type.BOOLEAN && type.getSort() <= Type.DOUBLE;
     }
 
     private byte[] instrumentObjectBench(byte[] original) {

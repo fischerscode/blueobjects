@@ -12,20 +12,26 @@ public final class Wire {
     public static final int MAX_OBJECTS = 60;
     public static final int MAX_FIELDS = 20;
     public static final int MAX_METHODS = 40;
+    public static final int MAX_TRANSFER_VALUES = 8;
     public static final int MIN_DELAY = 100;
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
-    public static final int VERSION = 5;
+    public static final int VERSION = 6;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
                        boolean visiblyReachable) {}
     public record Activity(long thread, long object, String method, boolean running) {}
+    public record TransferValue(String parameter, String text, long reference) {}
+    public record Transfer(List<TransferValue> values, int omitted) {
+        public static final Transfer EMPTY = new Transfer(List.of(), 0);
+        public boolean isEmpty() { return values.isEmpty(); }
+    }
     public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE, CREATE, CONSTRUCTOR_EXIT }
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                         long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
-                        String gcCompleted) {}
-    public record Control(String client, long acknowledged, long heartbeat, int delay, String gcRequest) {
+                        String gcCompleted, Transfer transfer) {}
+    public record Control(String client, long acknowledged, long heartbeat, int delay, String gcRequest, boolean showValues) {
         public boolean live() {
             long age = System.currentTimeMillis() - heartbeat;
             return age >= -1000 && age < LEASE_MS;
@@ -73,14 +79,14 @@ public final class Wire {
     public static void writeControl(Path path, Control control) throws IOException {
         write(path, out -> {
             out.writeInt(VERSION); out.writeUTF(control.client); out.writeLong(control.acknowledged);
-            out.writeLong(control.heartbeat); out.writeInt(control.delay); out.writeUTF(control.gcRequest);
+            out.writeLong(control.heartbeat); out.writeInt(control.delay); out.writeUTF(control.gcRequest); out.writeBoolean(control.showValues);
         });
     }
 
     public static Control readControl(Path path) throws IOException {
         try (var in = input(path)) {
             version(in);
-            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt(), in.readUTF());
+            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt(), in.readUTF(), in.readBoolean());
             if (control.delay < 0 || control.delay > MAX_DELAY) throw new IOException("Invalid delay");
             return control;
         }
@@ -105,6 +111,11 @@ public final class Wire {
                 out.writeUTF(activity.method); out.writeBoolean(activity.running);
             }
             out.writeUTF(f.gcCompleted);
+            out.writeInt(f.transfer.omitted);
+            out.writeInt(f.transfer.values.size());
+            for (TransferValue value : f.transfer.values) {
+                out.writeUTF(value.parameter); out.writeUTF(value.text); out.writeLong(value.reference);
+            }
         });
     }
 
@@ -134,8 +145,13 @@ public final class Wire {
             for (int n = count(in, 1000); n > 0; n--) {
                 activities.add(new Activity(in.readLong(), in.readLong(), in.readUTF(), in.readBoolean()));
             }
+            String gcCompleted = in.readUTF();
+            int omitted = count(in, 255);
+            List<TransferValue> values = new ArrayList<>();
+            for (int n = count(in, MAX_TRANSFER_VALUES); n > 0; n--)
+                values.add(new TransferValue(in.readUTF(), in.readUTF(), in.readLong()));
             return new Frame(seq, Kind.values()[kind], from, to, method, caller, previousTarget, field, duration,
-                List.copyOf(nodes), List.copyOf(activities), in.readUTF());
+                List.copyOf(nodes), List.copyOf(activities), gcCompleted, new Transfer(List.copyOf(values), omitted));
         }
     }
 

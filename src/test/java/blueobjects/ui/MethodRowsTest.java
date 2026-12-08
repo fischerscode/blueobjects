@@ -21,7 +21,7 @@ public final class MethodRowsTest {
     }
 
     private static Frame frame(Kind kind, long from, long to, String method, String caller, List<Activity> activities) {
-        return new Frame(1,kind,from,to,method,caller,0,"",180,List.of(NODE),activities,"");
+        return new Frame(1,kind,from,to,method,caller,0,"",180,List.of(NODE),activities,"",Transfer.EMPTY);
     }
 
     private static void check(boolean result) {

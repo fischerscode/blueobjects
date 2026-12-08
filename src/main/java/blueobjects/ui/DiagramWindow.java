@@ -22,6 +22,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String[] SPEEDS = {"0,375×", "0,5×", "1×", "2×", "4×", "Originaltempo"};
     private static final String EYE = "M2 11 Q11 1 20 11 Q11 21 2 11 Z M14 11 A3 3 0 1 1 8 11 A3 3 0 1 1 14 11";
     private static final String EYE_OFF = "M3 3 L19 19 M5 7 Q12 3 20 11 Q18 14 15 16 M3 8 L2 11 Q7 18 12 17";
+    private static final String VALUES = "M3 5 H14 L20 11 L14 17 H3 Z M7 11 H10 M13 11 H16";
     private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
     private static final String TRASH = "M3 6 H19 M8 6 V3 H14 V6 M5 6 L6 20 H16 L17 6 M9 9 V16 M13 9 V16";
     private static final String GAUGE = "M3 17 A8 8 0 1 1 19 17 M11 12 L16 7 M11 12 A1.5 1.5 0 1 1 8 12 A1.5 1.5 0 1 1 11 12";
@@ -55,7 +56,7 @@ final class DiagramWindow implements TraceClient.Listener {
         stage.setAlwaysOnTop(false);
         stage.setWidth(1100);
         stage.setHeight(720);
-        stage.setMinWidth(575);
+        stage.setMinWidth(635);
         stage.setMinHeight(320);
 
         speed.setMajorTickUnit(1);
@@ -80,6 +81,10 @@ final class DiagramWindow implements TraceClient.Listener {
             diagram.setShowMethods(b);
         });
 
+        ToggleButton values = new ToggleButton("Werte", icon(VALUES));
+        values.getStyleClass().add("tool-button");
+        tooltip(values, "Parameter und Rückgabewerte anzeigen · Referenzmarken zeigen dasselbe Objekt");
+
         Button arrange = new Button();
         arrange.setGraphic(icon(ARRANGE));
         arrange.getStyleClass().add("tool-button");
@@ -97,7 +102,7 @@ final class DiagramWindow implements TraceClient.Listener {
         separator.setPrefHeight(24);
         separator.setMaxHeight(24);
         separator.setStyle("-fx-background-color: #D9D9DF;");
-        HBox header = new HBox(8, methods, arrange, gc, separator, icon(GAUGE), speed, speedText, spacer, status);
+        HBox header = new HBox(8, methods, values, arrange, gc, separator, icon(GAUGE), speed, speedText, spacer, status);
         header.getStyleClass().add("toolbar");
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(4, 12, 4, 12));
@@ -116,6 +121,10 @@ final class DiagramWindow implements TraceClient.Listener {
         stage.setScene(scene);
 
         client = new TraceClient(project, this);
+        values.selectedProperty().addListener((obs, a, b) -> {
+            diagram.setShowValues(b);
+            client.setShowValues(b);
+        });
         gc.setOnAction(e -> {
             String request = client.requestGc();
             if (!request.isEmpty()) {

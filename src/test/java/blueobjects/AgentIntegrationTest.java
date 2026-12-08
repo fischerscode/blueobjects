@@ -152,7 +152,7 @@ public class AgentIntegrationTest {
         control(dir, sequence, delay, "");
     }
     private static void control(Path dir, long sequence, int delay, String gcRequest) throws Exception {
-        Wire.writeControl(dir.resolve("control"), new Control("test", sequence, System.currentTimeMillis(), delay, gcRequest));
+        Wire.writeControl(dir.resolve("control"), new Control("test", sequence, System.currentTimeMillis(), delay, gcRequest, false));
     }
     private static Frame await(Path dir, long sequence) throws Exception {
         for (int i = 0; i < 500; i++) {

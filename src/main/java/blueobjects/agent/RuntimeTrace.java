@@ -17,6 +17,7 @@ public final class RuntimeTrace {
     private final ReentrantLock lock = new ReentrantLock();
     private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
     private final Map<Identity, Tracked> objects = new LinkedHashMap<>();
+    private final Map<Identity, Tracked> externalReferences = new HashMap<>();
     private final Map<String, Integer> nameCounters = new HashMap<>();
     private final Map<BenchKey, WeakReference<Object>> bench = new ConcurrentHashMap<>();
     private final Map<Long, Deque<Call>> stacks = new HashMap<>();
@@ -51,6 +52,7 @@ public final class RuntimeTrace {
     private boolean published;
     private String completedGc = "";
     private record Call(long object, String method) {}
+    private record RawTransfer(Object[] values, String names, int primitiveMask, int count) {}
     private record BenchKey(String scope, String name) {}
     private static final class Tracked {
         final long id;
@@ -79,19 +81,40 @@ public final class RuntimeTrace {
 
     private RuntimeTrace(Path project, Path dir) { this.project = project; this.dir = dir; }
 
-    public static void enter(Object receiver, String method) {
+    public static void enter(Object receiver, String method, Object[] arguments, String names,
+                             int primitiveMask, int argumentCount) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
-            try { runtime.enterMethod(receiver, method); }
-            catch (RuntimeException | LinkageError ignored) {}
+            try {
+                RawTransfer transfer = arguments != null && runtime.capturesValues()
+                    ? new RawTransfer(arguments, names, primitiveMask, argumentCount) : null;
+                runtime.enterMethod(receiver, method, transfer);
+            } catch (RuntimeException | LinkageError ignored) {}
         }
     }
+
     public static void exit() {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
-            try { runtime.exitMethod(); }
+            try { runtime.exitMethod(null); }
             catch (RuntimeException | LinkageError ignored) {}
         }
+    }
+
+    public static void exitValue(Object value, boolean primitive) {
+        RuntimeTrace runtime = instance;
+        if (runtime != null) {
+            try {
+                RawTransfer transfer = runtime.capturesValues()
+                    ? new RawTransfer(new Object[]{value}, "", primitive ? 1 : 0, 1) : null;
+                runtime.exitMethod(transfer);
+            } catch (RuntimeException | LinkageError ignored) {}
+        }
+    }
+
+    private boolean capturesValues() {
+        Control control = lease;
+        return control != null && control.showValues() && control.delay() != 0 && control.live();
     }
 
     /** Called by BlueJ after successful insertion/removal in a package's object bench. */
@@ -160,11 +183,11 @@ public final class RuntimeTrace {
             if (old == next) return;
             Deque<Call> stack = stacks.get(Thread.currentThread().threadId());
             Call active = stack == null ? null : stack.peek();
-            event(Kind.REWIRE, source.id, next, active == null ? "" : active.method, "", old, key);
+            event(Kind.REWIRE, source.id, next, active == null ? "" : active.method, "", old, key, null);
         } finally { lock.unlock(); }
     }
 
-    private void enterMethod(Object receiver, String method) {
+    private void enterMethod(Object receiver, String method, RawTransfer transfer) {
         lock.lock();
         try {
             long thread = Thread.currentThread().threadId();
@@ -179,15 +202,15 @@ public final class RuntimeTrace {
                 // Emit exactly one creation per identity, even across a constructor chain.
                 if (!tracked.creationObserved) {
                     tracked.creationObserved = true;
-                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "");
+                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "", transfer);
                 }
             } else {
-                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "");
+                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "", transfer);
             }
         } finally { lock.unlock(); }
     }
 
-    private void exitMethod() {
+    private void exitMethod(RawTransfer transfer) {
         lock.lock();
         try {
             long thread = Thread.currentThread().threadId();
@@ -198,11 +221,12 @@ public final class RuntimeTrace {
             long target = caller == null ? 0 : caller.object;
             if (stack.isEmpty()) stacks.remove(thread);
             Kind kind = MethodNames.isConstructor(call.method) ? Kind.CONSTRUCTOR_EXIT : Kind.EXIT;
-            event(kind, call.object, target, call.method, caller == null ? "" : caller.method, 0, "");
+            event(kind, call.object, target, call.method, caller == null ? "" : caller.method, 0, "", transfer);
         } finally { lock.unlock(); }
     }
 
-    private void event(Kind kind, long from, long to, String method, String caller, long previousTarget, String field) {
+    private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
+                       String field, RawTransfer raw) {
         Control control = lease;
         if (control == null || !control.live() || control.delay() == 0) return;
         control = control();
@@ -212,9 +236,10 @@ public final class RuntimeTrace {
         // Show its final attributes briefly, without adding another full delay.
         int duration = kind == Kind.CONSTRUCTOR_EXIT ? Math.max(60, control.delay() / 3) : control.delay();
         try {
+            Transfer transfer = raw != null && control.showValues() ? describe(raw) : Transfer.EMPTY;
+            long eventReceiver = kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0;
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
-                duration, snapshot(kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0),
-                activities(), completedGc));
+                duration, snapshot(eventReceiver, transfer), activities(), completedGc, transfer));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
@@ -263,7 +288,7 @@ public final class RuntimeTrace {
                     long now = System.nanoTime();
                     if (now - lastSnapshot < 100_000_000L) continue;
                     Wire.writeFrame(dir.resolve("frame"), new Frame(++sequence, Kind.SNAPSHOT, 0, 0,
-                        "", "", 0, "", 0, snapshot(0), activities(), completedGc));
+                        "", "", 0, "", 0, snapshot(0, Transfer.EMPTY), activities(), completedGc, Transfer.EMPTY));
                     published = true;
                     lastSnapshot = now;
                 } finally { lock.unlock(); }
@@ -276,15 +301,20 @@ public final class RuntimeTrace {
 
     private void reap() {
         Reference<?> dead;
-        while ((dead = collected.poll()) != null) objects.remove(dead);
+        while ((dead = collected.poll()) != null) {
+            objects.remove(dead);
+            externalReferences.remove(dead);
+        }
         bench.entrySet().removeIf(e -> e.getValue().get() == null);
     }
 
     private long id(Object value) { return track(value).id; }
 
-    private Tracked track(Object value) {
+    private Tracked track(Object value) { return track(value, objects); }
+
+    private Tracked track(Object value, Map<Identity, Tracked> registry) {
         var probe = new Identity(value, null);
-        Tracked found = objects.get(probe);
+        Tracked found = registry.get(probe);
         if (found != null) return found;
         String simple = value.getClass().getSimpleName();
         if (simple.isEmpty()) {
@@ -292,12 +322,60 @@ public final class RuntimeTrace {
             simple = parent == null ? "Objekt" : parent.getSimpleName();
         }
         if (simple.isEmpty()) simple = "Objekt";
+        simple = simple.replace("[]", "Array");
         String stem = simple.equals(simple.toUpperCase(Locale.ROOT))
             ? simple.toLowerCase(Locale.ROOT)
             : Character.toLowerCase(simple.charAt(0)) + simple.substring(1);
         Tracked tracked = new Tracked(nextObject++, stem, nextName(stem));
-        objects.put(new Identity(value, collected), tracked);
+        registry.put(new Identity(value, collected), tracked);
         return tracked;
+    }
+
+    private Transfer describe(RawTransfer raw) {
+        List<TransferValue> values = new ArrayList<>();
+        String[] names = raw.names.split("\\|", -1);
+        for (int i = 0; i < raw.values.length; i++) {
+            Object value = raw.values[i];
+            String parameter = i < names.length ? names[i] : "p" + (i+1);
+            String text;
+            long reference = 0;
+            if (value == null) text = "null";
+            else if (value instanceof String string) text = quoted(string, '"');
+            else if ((raw.primitiveMask & (1 << i)) != 0) {
+                text = value instanceof Character c ? quoted(String.valueOf(c), '\'') : String.valueOf(value);
+            } else {
+                Tracked tracked = objects.get(new Identity(value, null));
+                if (tracked == null) tracked = projectClass.get(value.getClass())
+                    ? track(value) : track(value, externalReferences);
+                reference = tracked.id;
+                text = tracked.name;
+            }
+            values.add(new TransferValue(shorten(parameter), shorten(text), reference));
+        }
+        return new Transfer(List.copyOf(values), Math.max(0, raw.count - values.size()));
+    }
+
+    private static String quoted(String value, char quote) {
+        StringBuilder text = new StringBuilder().append(quote);
+        int i = 0;
+        while (i < value.length() && text.length() < 73) {
+            int cp = value.codePointAt(i);
+            i += Character.charCount(cp);
+            switch (cp) {
+                case '\n' -> text.append("\\n");
+                case '\r' -> text.append("\\r");
+                case '\t' -> text.append("\\t");
+                case '\b' -> text.append("\\b");
+                case '\f' -> text.append("\\f");
+                default -> {
+                    if (cp == quote || cp == '\\') text.append('\\');
+                    if (Character.isISOControl(cp)) text.append(String.format(Locale.ROOT,"\\u%04x",cp));
+                    else text.appendCodePoint(cp);
+                }
+            }
+        }
+        if (i < value.length()) text.append('…');
+        return text.append(quote).toString();
     }
 
     private String nextName(String stem) {
@@ -320,7 +398,7 @@ public final class RuntimeTrace {
         live.add(candidate);
     }
 
-    private List<Node> snapshot(long eventReceiver) {
+    private List<Node> snapshot(long eventReceiver, Transfer transfer) {
         reap();
         var benchNames = new IdentityHashMap<Object, SortedSet<String>>();
         Set<String> reserved = new HashSet<>();
@@ -339,6 +417,7 @@ public final class RuntimeTrace {
         for (Object value : benchNames.keySet()) addLive(live, value);
         Set<Long> active = new HashSet<>();
         if (eventReceiver != 0) active.add(eventReceiver);
+        for (TransferValue value : transfer.values()) if (value.reference() != 0) active.add(value.reference());
         for (var stack : stacks.values()) for (Call call : stack) active.add(call.object);
         for (var entry : objects.entrySet()) {
             if (active.contains(entry.getValue().id)) addLive(live, entry.getKey().get());

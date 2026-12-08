@@ -3,6 +3,7 @@ package blueobjects.ui;
 import blueobjects.protocol.MethodNames;
 import blueobjects.protocol.Wire.*;
 import javafx.geometry.Point2D;
+import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
@@ -30,6 +31,11 @@ final class DiagramCanvas extends Canvas {
     private final Tooltip unreachableHint = new Tooltip(
         "Ohne sichtbare Wurzel (Objektbank/aktive Methoden). Andere Referenzen können das Objekt noch halten.");
     private boolean hintInstalled;
+    private final Tooltip valueHint = new Tooltip();
+    private boolean valueHintInstalled;
+    private ValueFlowOverlay.Layout valueLayout;
+    private double mouseX = Double.NaN, mouseY = Double.NaN;
+    private boolean showValues;
     private long hoveredId;
     private boolean showMethods = true;
     private double progress = 1, viewportWidth = 800, viewportHeight = 500;
@@ -42,13 +48,19 @@ final class DiagramCanvas extends Canvas {
         unreachableHint.setShowDelay(Duration.millis(400));
         unreachableHint.setWrapText(true);
         unreachableHint.setMaxWidth(300);
+        valueHint.setShowDelay(Duration.millis(260));
+        valueHint.setWrapText(true);
+        valueHint.setMaxWidth(360);
         setOnMouseMoved(e -> {
-            hoveredId = headerAt(e.getX(), e.getY());
-            Node hovered = nodes.get(hoveredId);
-            setCursor(hovered == null ? Cursor.DEFAULT : Cursor.OPEN_HAND);
-            setUnreachableHint(hovered != null && !visiblyReachable(hovered));
+            mouseX = e.getX(); mouseY = e.getY();
+            hoveredId = headerAt(mouseX, mouseY);
+            setCursor(hoveredId == 0 ? Cursor.DEFAULT : Cursor.OPEN_HAND);
+            updateHoverHint();
         });
-        setOnMouseExited(e -> { hoveredId = 0; setUnreachableHint(false); });
+        setOnMouseExited(e -> {
+            mouseX = Double.NaN; mouseY = Double.NaN; hoveredId = 0;
+            updateHoverHint();
+        });
         setOnMousePressed(e -> {
             if (e.getButton() != MouseButton.PRIMARY) return;
             dragging = headerAt(e.getX(), e.getY());
@@ -100,12 +112,18 @@ final class DiagramCanvas extends Canvas {
     }
     void reset() {
         frame = null; previousWire = null; birthObject = 0; previouslyReachable = Set.of();
-        hoveredId = 0; setUnreachableHint(false); positions.clear(); nodes.clear(); dragging = 0; extent(); draw();
+        hoveredId = 0; positions.clear(); nodes.clear(); dragging = 0; extent(); draw();
+        refreshAccessible();
     }
     void setShowMethods(boolean show) {
         showMethods = show;
         if (show && overlaps()) arrange();
         else { extent(); draw(); }
+    }
+    void setShowValues(boolean show) {
+        showValues = show;
+        refreshAccessible();
+        draw();
     }
     void setFrame(Frame f, double p) {
         birthObject = f.kind() == Kind.CREATE && !nodes.containsKey(f.to()) ? f.to() : 0;
@@ -125,17 +143,39 @@ final class DiagramCanvas extends Canvas {
         positions.keySet().retainAll(nodes.keySet());
         if (!nodes.containsKey(dragging)) dragging = 0;
         for (Node node : graphOrder()) positions.computeIfAbsent(node.id(), id -> allocate(node));
-        setAccessibleText("Objektdiagramm: " + String.join(", ", nodes.values().stream()
-            .map(n -> n.name() + " : " + simpleType(n.type())
-                + (constructing(n) ? " (wird initialisiert)" : n.visiblyReachable() ? "" : " (ohne sichtbare Wurzel)")).toList()));
-        updateHoverHint();
+        refreshAccessible();
         extent(); draw();
     }
-    void setProgress(double value) { progress = value; updateHoverHint(); draw(); }
+    void setProgress(double value) { progress = value; draw(); }
+
+    private void refreshAccessible() {
+        String summary = "Objektdiagramm: " + String.join(", ", nodes.values().stream()
+            .map(n -> n.name() + " : " + simpleType(n.type())
+                + (constructing(n) ? " (wird initialisiert)" : n.visiblyReachable() ? "" : " (ohne sichtbare Wurzel)")).toList());
+        if (showValues && frame != null && !frame.transfer().isEmpty()) {
+            List<String> values = new ArrayList<>();
+            for (TransferValue value : frame.transfer().values()) {
+                Node referenced = nodes.get(value.reference());
+                String label = value.parameter().isEmpty() ? "Rückgabe" : value.parameter();
+                values.add(label + ": " + (referenced == null ? value.text() : referenced.name())
+                    + (value.reference() != 0 ? " (Referenz)" : ""));
+            }
+            summary += ". " + String.join(", ", values);
+        }
+        setAccessibleText(summary);
+    }
 
     private void updateHoverHint() {
+        boolean onValues = valueLayout != null && (valueLayout.packet().contains(mouseX,mouseY)
+            || valueLayout.original() != null && valueLayout.original().contains(mouseX,mouseY));
+        if (onValues && !valueHint.getText().equals(valueLayout.details())) valueHint.setText(valueLayout.details());
+        if (onValues != valueHintInstalled) {
+            valueHintInstalled = onValues;
+            if (onValues) Tooltip.install(this,valueHint);
+            else { valueHint.hide(); Tooltip.uninstall(this,valueHint); }
+        }
         Node hovered = nodes.get(hoveredId);
-        setUnreachableHint(hovered != null && !visiblyReachable(hovered));
+        setUnreachableHint(!onValues && hovered != null && !visiblyReachable(hovered));
     }
 
     void arrange() {
@@ -390,6 +430,63 @@ final class DiagramCanvas extends Canvas {
         }
     }
 
+    private Point2D callPosition(Curve path, boolean reverse, double t) {
+        if (path != null) return path.at(reverse ? 1-t : t);
+        if (frame.from() == frame.to() && frame.from() != 0) {
+            boolean returning = frame.kind() == Kind.EXIT;
+            Point2D from = methodPoint(frame.from(), returning ? frame.method() : frame.caller());
+            Point2D to = methodPoint(frame.to(), returning ? frame.caller() : frame.method());
+            if (from != null && to != null) return from.multiply(1-t).add(to.multiply(t));
+        }
+        long id = frame.to() != 0 ? frame.to() : frame.from();
+        Point2D p = positions.get(id);
+        return p == null ? null : p.add(W/2+(t-.5)*40,2);
+    }
+
+    private Rectangle2D cardBounds(long id) {
+        Node node=nodes.get(id);
+        Point2D p=positions.get(id);
+        return node == null || p == null ? null : new Rectangle2D(p.getX(),p.getY(),W,height(node));
+    }
+
+    private ValueFlowOverlay.Target referenceTarget(long id) {
+        Node node = nodes.get(id);
+        return node == null ? null : new ValueFlowOverlay.Target(node.name(),cardBounds(id));
+    }
+
+    private ValueFlowOverlay.Layout layoutValues(Curve path, boolean reverse, Curve creation) {
+        if (!showValues || frame == null || frame.transfer().isEmpty() || progress >= 1) return null;
+        boolean returning = frame.kind() == Kind.EXIT;
+        String sourceMethod = returning ? frame.method() : frame.caller();
+        String targetMethod = returning ? frame.caller() : frame.method();
+        Point2D start = methodPoint(frame.from(),sourceMethod);
+        Point2D destination = methodPoint(frame.to(),targetMethod);
+        boolean creating = frame.kind() == Kind.CREATE;
+        double travelEnd = creating ? .45 : .70;
+        double t=smooth(Math.min(1,progress/travelEnd));
+        Point2D point;
+        if (creating) {
+            Point2D p=positions.get(frame.to());
+            point=creation != null ? creation.at(t) : p == null ? null : p.add(W/2,HEADER/2);
+            if (creation != null) start=creation.a;
+        } else {
+            point=callPosition(path,reverse,t);
+            if (path != null) start=path.at(reverse ? 1 : 0);
+        }
+        if (point == null) point=new Point2D(Math.max(28,viewportWidth/2-100+t*65),52);
+        if (destination == null && start != null && returning) destination=start.add(40,-35);
+        if (destination != null && progress > travelEnd) {
+            double arrive=smooth(Math.min(1,(progress-travelEnd)/.15));
+            point=point.multiply(1-arrive).add(destination.multiply(arrive));
+        }
+        double reveal = birthReveal();
+        List<Rectangle2D> occupied = nodes.keySet().stream()
+            .filter(id -> id != birthObject || reveal >= .45).map(this::cardBounds).toList();
+        return ValueFlowOverlay.layout(frame.transfer(),point,frame.from() == 0 ? null : start,
+            progress >= travelEnd+.15,returning,getWidth(),getHeight(),cardBounds(frame.from()),
+            cardBounds(frame.to()),occupied,returning ? RETURN : ACTION,this::referenceTarget);
+    }
+
     private void draw() {
         GraphicsContext g = getGraphicsContext2D();
         double w = getWidth(), h = getHeight();
@@ -400,6 +497,13 @@ final class DiagramCanvas extends Canvas {
                 for (double y = 10; y < h; y += 24) g.fillOval(x,y,1.5,1.5);
         }
         if (nodes.isEmpty()) {
+            valueLayout=layoutValues(null,false,null);
+            if (valueLayout != null) {
+                ValueFlowOverlay.drawPackets(g,valueLayout);
+                updateHoverHint();
+                return;
+            }
+            updateHoverHint();
             double cx = Math.max(100, viewportWidth / 2), cy = Math.max(100, viewportHeight / 2);
             g.setStroke(Color.web("#85858B")); g.setLineWidth(1.8);
             g.strokeRoundRect(cx-22, cy-37, 44, 34, 8, 8);
@@ -413,9 +517,13 @@ final class DiagramCanvas extends Canvas {
         }
         boolean travelling = isCall() && progress < .70;
         double reveal = birthReveal();
-        Curve creation = birthAnimating() && progress < .45 ? creationCurve() : null;
+        Curve creation = birthAnimating() ? creationCurve() : null;
         RewireVisual rewire = rewireVisual();
-        Curve actual = travelling ? callCurve() : null;
+        Curve matching = isCall() && progress < 1 ? callCurve() : null;
+        Curve actual = travelling ? matching : null;
+        Curve callPath = matching != null ? matching : isCall() && progress < 1 ? directCurve() : null;
+        boolean reverseCall = matching != null && frame.kind() == Kind.EXIT;
+        valueLayout = layoutValues(callPath,reverseCall,creation);
         for (Node node : nodes.values()) {
             for (int i=0; i<node.fields().size(); i++) {
                 Node target = nodes.get(node.fields().get(i).target());
@@ -431,13 +539,11 @@ final class DiagramCanvas extends Canvas {
                 arrow(g, curve, wireColor);
             }
         }
-        Curve moving = actual;
-        if (moving == null && travelling) {
-            moving = directCurve();
-            if (moving != null) paintCurve(g, moving, eventColor(), 2, true);
-        }
+        if (matching == null && travelling && callPath != null)
+            paintCurve(g,callPath,eventColor(),2,true);
         if (rewire != null) partialWire(g, rewire);
-        if (creation != null) paintCurve(g,creation,ACTION,1.8,true);
+        if (creation != null && progress < .45) paintCurve(g,creation,ACTION,1.8,true);
+        ValueFlowOverlay.drawTether(g,valueLayout);
         for (Node node : nodes.values()) {
             if (birthAnimating() && node.id()==birthObject && reveal < 1) drawBirthCard(g,node,reveal);
             else card(g,node);
@@ -449,22 +555,12 @@ final class DiagramCanvas extends Canvas {
             g.strokeOval(start.getX()-7,start.getY()-7,14,14);
             dot(g,end,rewire.color());
         }
-        if (isRewiring()) return;
-        if (!travelling) return;
-        double t = smooth(Math.min(1, progress / .70));
-        if (moving != null) {
-            if (actual != null && frame.kind() == Kind.EXIT) t = 1-t;
-            dot(g, moving.at(t), eventColor());
-        } else if (frame.from() == frame.to() && frame.from() != 0) {
-            String source = frame.kind() == Kind.ENTER ? frame.caller() : frame.method();
-            String target = frame.kind() == Kind.ENTER ? frame.method() : frame.caller();
-            Point2D a = methodPoint(frame.from(), source), b = methodPoint(frame.to(), target);
-            if (a != null && b != null) dot(g, a.multiply(1-t).add(b.multiply(t)), eventColor());
-        } else {
-            long id = frame.to() != 0 ? frame.to() : frame.from();
-            Point2D p = positions.get(id);
-            if (p != null) dot(g, p.add(W/2 + (t-.5)*40, 2), eventColor());
+        if (travelling) {
+            Point2D point = callPosition(callPath,reverseCall,smooth(Math.min(1,progress/.70)));
+            if (point != null) dot(g,point,eventColor());
         }
+        ValueFlowOverlay.drawPackets(g,valueLayout);
+        updateHoverHint();
     }
     private Color eventColor() { return frame.kind() == Kind.EXIT ? RETURN : ACTION; }
     private static double smooth(double p) { return p*p*(3-2*p); }
