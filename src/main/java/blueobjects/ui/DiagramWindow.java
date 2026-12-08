@@ -8,6 +8,8 @@ import javafx.beans.value.ChangeListener;
 import javafx.geometry.*;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.*;
@@ -24,6 +26,12 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String EYE_OFF = "M3 3 L19 19 M5 7 Q12 3 20 11 Q18 14 15 16 M3 8 L2 11 Q7 18 12 17";
     private static final String VALUES = "M3 5 H14 L20 11 L14 17 H3 Z M7 11 H10 M13 11 H16";
     private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
+    private static final String PAUSE = "M8 4 V18 M15 4 V18";
+    private static final String PLAY = "M7 4 L18 11 L7 18 Z";
+    private static final String FOLLOW = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M11 7 A4 4 0 1 1 11 15 A4 4 0 1 1 11 7";
+    private static final String FIT = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M7 8 H15 V14 H7 Z";
+    private static final String MINUS = "M5 11 H17";
+    private static final String PLUS = "M5 11 H17 M11 5 V17";
     private static final String TRASH = "M3 6 H19 M8 6 V3 H14 V6 M5 6 L6 20 H16 L17 6 M9 9 V16 M13 9 V16";
     private static final String GAUGE = "M3 17 A8 8 0 1 1 19 17 M11 12 L16 7 M11 12 A1.5 1.5 0 1 1 8 12 A1.5 1.5 0 1 1 11 12";
     private static final String LINK = "M10 7 L12 5 Q15 2 18 5 L19 6 Q22 9 19 12 L16 15 M12 15 L10 17 Q7 20 4 17 L3 16 Q0 13 3 10 L6 7 M7 15 L15 7";
@@ -36,16 +44,24 @@ final class DiagramWindow implements TraceClient.Listener {
     private final Button gc = new Button("GC", icon(TRASH));
     private String pendingGc = "";
     private final TraceClient client;
+    private final ToggleButton pause = new ToggleButton("", icon(PAUSE));
+    private final Button fit = new Button("100 %", icon(FIT));
     private Frame animation;
-    private long started;
+    private double animationProgress = 1;
+    private long lastPulse;
 
     private final AnimationTimer timer = new AnimationTimer() {
         @Override public void handle(long now) {
-            if (animation == null) return;
-            if (started == 0) started = now;
-            double progress = Math.min(1, (now - started) / (animation.duration() * 1_000_000.0));
-            diagram.setProgress(progress);
-            if (progress >= 1) finishAnimation();
+            double elapsed = lastPulse == 0 ? 0 : Math.min(.075,(now-lastPulse)*1e-9);
+            lastPulse = now;
+            boolean playing = !pause.isSelected();
+            if (animation != null && playing)
+                animationProgress = Math.min(1,animationProgress + elapsed*1000/animation.duration());
+            diagram.pulse(elapsed,playing,animationProgress);
+            int zoom = diagram.zoomPercent();
+            String percent = zoom + " %";
+            if (!fit.getText().equals(percent)) fit.setText(percent);
+            if (animation != null && animationProgress >= 1) finishAnimation();
         }
     };
 
@@ -56,7 +72,7 @@ final class DiagramWindow implements TraceClient.Listener {
         stage.setAlwaysOnTop(false);
         stage.setWidth(1100);
         stage.setHeight(720);
-        stage.setMinWidth(635);
+        stage.setMinWidth(530);
         stage.setMinHeight(320);
 
         speed.setMajorTickUnit(1);
@@ -66,11 +82,11 @@ final class DiagramWindow implements TraceClient.Listener {
         speed.setAccessibleText("Ausführungsgeschwindigkeit");
         speed.setBlockIncrement(1);
         speed.setMinWidth(80);
-        speed.setPrefWidth(160);
+        speed.setPrefWidth(125);
         tooltip(speed, "Ausführungsgeschwindigkeit");
         speedText.setStyle("-fx-font-weight: 500; -fx-text-fill: #1D1D1F;");
         speedText.setMinWidth(65);
-        speedText.setPrefWidth(100);
+        speedText.setPrefWidth(90);
 
         ToggleButton methods = new ToggleButton("Methoden", icon(EYE));
         methods.getStyleClass().add("tool-button");
@@ -83,7 +99,7 @@ final class DiagramWindow implements TraceClient.Listener {
 
         ToggleButton values = new ToggleButton("Werte", icon(VALUES));
         values.getStyleClass().add("tool-button");
-        tooltip(values, "Parameter und Rückgabewerte anzeigen · Referenzmarken zeigen dasselbe Objekt");
+        tooltip(values, "Parameter und Rückgabewerte am Animationspunkt anzeigen");
 
         Button arrange = new Button();
         arrange.setGraphic(icon(ARRANGE));
@@ -94,33 +110,70 @@ final class DiagramWindow implements TraceClient.Listener {
         gc.setDisable(true);
         tooltip(gc, "Garbage Collection anstoßen – nicht mehr erreichbare Objekte können freigegeben werden");
 
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-        Region separator = new Region();
-        separator.setMinWidth(1);
-        separator.setMaxWidth(1);
-        separator.setPrefHeight(24);
-        separator.setMaxHeight(24);
-        separator.setStyle("-fx-background-color: #D9D9DF;");
-        HBox header = new HBox(8, methods, values, arrange, gc, separator, icon(GAUGE), speed, speedText, spacer, status);
+        ToggleButton follow = new ToggleButton("Folgen",icon(FOLLOW));
+        follow.getStyleClass().add("tool-button");
+        follow.setSelected(true);
+        tooltip(follow,"Der Aktion mit der Kamera folgen");
+        follow.selectedProperty().addListener((obs,before,selected) -> diagram.setFollowing(selected));
+        diagram.onManualNavigation(() -> follow.setSelected(false));
+
+        pause.getStyleClass().add("tool-button");
+        pause.setDisable(true);
+        tooltip(pause,"Ausführung pausieren (Leertaste)");
+        Button zoomOut = zoomButton(MINUS,"Verkleinern",1/1.2);
+        Button zoomIn = zoomButton(PLUS,"Vergrößern",1.2);
+        fit.getStyleClass().add("tool-button");
+        fit.setMinWidth(91);
+        tooltip(fit,"Alle Objekte einpassen");
+        fit.setOnAction(event -> {
+            follow.setSelected(false);
+            diagram.fitAll();
+        });
+
+        HBox playback = group(pause,icon(GAUGE),speed,speedText);
+        HBox overlays = group(methods,values,follow);
+        HBox navigation = group(zoomOut,fit,zoomIn);
+        HBox tools = group(arrange,gc,status);
+        FlowPane header = new FlowPane(10,5,playback,overlays,navigation,tools);
         header.getStyleClass().add("toolbar");
-        header.setAlignment(Pos.CENTER_LEFT);
-        header.setPadding(new Insets(4, 12, 4, 12));
+        header.setPadding(new Insets(4,12,4,12));
         connection(false, "Warte auf die Projekt-VM. Falls nötig, Java-VM in BlueJ zurücksetzen.");
 
-        ScrollPane scroller = new ScrollPane(diagram);
-        scroller.setPannable(true);
-        scroller.viewportBoundsProperty().addListener((obs, a, b) ->
-            diagram.setViewport(b.getWidth(), b.getHeight()));
-
+        Pane viewport = new Pane(diagram) {
+            @Override protected void layoutChildren() {
+                if (diagram.getWidth() != getWidth() || diagram.getHeight() != getHeight())
+                    diagram.setViewport(getWidth(),getHeight());
+            }
+        };
+        diagram.setManaged(false);
+        viewport.setMinSize(0,0);
         BorderPane root = new BorderPane();
         root.setTop(header);
-        root.setCenter(scroller);
+        root.setCenter(viewport);
         Scene scene = new Scene(root);
         scene.getStylesheets().add(getClass().getResource("schulzeug.css").toExternalForm());
         stage.setScene(scene);
 
         client = new TraceClient(project, this);
+        pause.selectedProperty().addListener((obs,before,paused) -> {
+            client.setPaused(paused);
+            pause.setGraphic(icon(paused ? PLAY : PAUSE));
+            String action = paused ? "Ausführung fortsetzen (Leertaste)" : "Ausführung pausieren (Leertaste)";
+            pause.setAccessibleText(action);
+            pause.getTooltip().setText(action);
+            if (paused) diagram.stopFollowingMotion();
+            else {
+                diagram.resumeFollowingMotion();
+                if (speed.getValue() >= 4.5) finishAnimation();
+            }
+        });
+        scene.addEventFilter(KeyEvent.KEY_PRESSED,event -> {
+            if (event.getCode() == KeyCode.SPACE && !pause.isDisabled()
+                && !(scene.getFocusOwner() instanceof ButtonBase)) {
+                pause.fire();
+                event.consume();
+            }
+        });
         values.selectedProperty().addListener((obs, a, b) -> {
             diagram.setShowValues(b);
             client.setShowValues(b);
@@ -141,7 +194,7 @@ final class DiagramWindow implements TraceClient.Listener {
             int index = Math.max(0, Math.min(5, (int) Math.round(b.doubleValue())));
             speedText.setText(SPEEDS[index]);
             client.setDelay(DELAYS[index]);
-            if (index == 5) finishAnimation();
+            if (index == 5 && !pause.isSelected()) finishAnimation();
         });
         ChangeListener<Boolean> ownerClosed = (obs, was, showing) -> {
             if (!showing) stage.close();
@@ -154,6 +207,20 @@ final class DiagramWindow implements TraceClient.Listener {
             onClose.run();
         });
         timer.start();
+    }
+
+    private Button zoomButton(String path,String title,double factor) {
+        Button button = new Button("",icon(path));
+        button.getStyleClass().add("tool-button");
+        tooltip(button,title);
+        button.setOnAction(event -> diagram.zoom(factor));
+        return button;
+    }
+
+    private static HBox group(javafx.scene.Node... nodes) {
+        HBox box = new HBox(6,nodes);
+        box.setAlignment(Pos.CENTER_LEFT);
+        return box;
     }
 
     private static SVGPath icon(String data) {
@@ -212,14 +279,19 @@ final class DiagramWindow implements TraceClient.Listener {
 
     @Override public void connected() {
         resetGc(true);
+        pause.setDisable(false);
         animation = null;
+        animationProgress = 1;
         diagram.reset();
         connection(true, "Mit der Projekt-VM verbunden");
     }
 
     @Override public void disconnected() {
         resetGc(false);
+        pause.setDisable(true);
+        pause.setSelected(false);
         animation = null;
+        animationProgress = 1;
         diagram.reset();
         connection(false, "Projekt-VM nicht erreichbar. Java-VM in BlueJ zurücksetzen.");
     }
@@ -232,14 +304,16 @@ final class DiagramWindow implements TraceClient.Listener {
         } else {
             if (animation != null) finishAnimation();
             animation = frame;
-            started = 0;
+            animationProgress = 0;
             diagram.setFrame(frame, 0);
-            if (speed.getValue() >= 4.5) finishAnimation();
+            if (pause.isSelected()) diagram.stopFollowingMotion();
+            else if (speed.getValue() >= 4.5) finishAnimation();
         }
     }
 
     private void finishAnimation() {
         if (animation == null) return;
+        animationProgress = 1;
         diagram.setProgress(1);
         client.acknowledge(animation);
         animation = null;

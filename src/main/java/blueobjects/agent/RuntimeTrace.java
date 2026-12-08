@@ -114,7 +114,7 @@ public final class RuntimeTrace {
 
     private boolean capturesValues() {
         Control control = lease;
-        return control != null && control.showValues() && control.delay() != 0 && control.live();
+        return control != null && control.showValues() && (control.delay() != 0 || control.paused()) && control.live();
     }
 
     /** Called by BlueJ after successful insertion/removal in a package's object bench. */
@@ -135,7 +135,7 @@ public final class RuntimeTrace {
         RuntimeTrace runtime = instance;
         if (runtime == null || owner == null) return -1;
         Control lease = runtime.lease;
-        if (lease == null || !lease.live() || lease.delay() == 0) return -1;
+        if (lease == null || !lease.live() || (lease.delay() == 0 && !lease.paused())) return -1;
         try {
             if (!runtime.projectClass.get(owner.getClass())) return -1;
             var field = runtime.resolveField(owner.getClass(), symbolicField);
@@ -228,13 +228,14 @@ public final class RuntimeTrace {
     private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
                        String field, RawTransfer raw) {
         Control control = lease;
-        if (control == null || !control.live() || control.delay() == 0) return;
+        if (control == null || !control.live() || (control.delay() == 0 && !control.paused())) return;
         control = control();
-        if (control == null || control.delay() == 0) return;
+        if (control == null || (control.delay() == 0 && !control.paused())) return;
         long seq = ++sequence;
         // A constructor body has no ordinary method-return transfer to animate.
         // Show its final attributes briefly, without adding another full delay.
-        int duration = kind == Kind.CONSTRUCTOR_EXIT ? Math.max(60, control.delay() / 3) : control.delay();
+        int delay = control.delay() == 0 ? 750 : control.delay();
+        int duration = kind == Kind.CONSTRUCTOR_EXIT ? Math.max(60, delay / 3) : delay;
         try {
             Transfer transfer = raw != null && control.showValues() ? describe(raw) : Transfer.EMPTY;
             long eventReceiver = kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0;
@@ -243,11 +244,15 @@ public final class RuntimeTrace {
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
-            long deadline = System.nanoTime() + (duration + Wire.LEASE_MS) * 1_000_000L;
-            while (System.nanoTime() < deadline) {
+            long grace = (duration + Wire.LEASE_MS) * 1_000_000L;
+            long deadline = System.nanoTime() + grace;
+            while (true) {
                 Control current = control();
-                if (current == null || current.delay() == 0
-                    || !current.client().equals(control.client()) || current.acknowledged() >= seq) break;
+                if (current == null || !current.client().equals(control.client()) || current.acknowledged() >= seq) break;
+                long now = System.nanoTime();
+                // An explicit pause can outlast the animation watchdog while the view remains live.
+                if (current.paused()) deadline = now + grace;
+                else if (current.delay() == 0 || now >= deadline) break;
                 Thread.sleep(15);
             }
         } catch (IOException ignored) {

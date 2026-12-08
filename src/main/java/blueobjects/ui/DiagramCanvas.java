@@ -8,6 +8,7 @@ import javafx.scene.Cursor;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.input.MouseButton;
+import javafx.scene.input.ZoomEvent;
 import javafx.scene.control.Tooltip;
 import javafx.util.Duration;
 import javafx.scene.paint.Color;
@@ -39,6 +40,12 @@ final class DiagramCanvas extends Canvas {
     private long hoveredId;
     private boolean showMethods = true;
     private double progress = 1, viewportWidth = 800, viewportHeight = 500;
+    private double visualTime;
+    private final DiagramCamera camera = new DiagramCamera();
+    private boolean following = true;
+    private boolean autoPaused;
+    private Runnable manualNavigation = () -> {};
+    private Point2D panPoint;
     private long dragging;
     private Point2D dragOffset;
 
@@ -51,32 +58,114 @@ final class DiagramCanvas extends Canvas {
         valueHint.setShowDelay(Duration.millis(260));
         valueHint.setWrapText(true);
         valueHint.setMaxWidth(360);
-        setOnMouseMoved(e -> {
-            mouseX = e.getX(); mouseY = e.getY();
-            hoveredId = headerAt(mouseX, mouseY);
-            setCursor(hoveredId == 0 ? Cursor.DEFAULT : Cursor.OPEN_HAND);
+        setOnMouseMoved(event -> {
+            mouseX = event.getX();
+            mouseY = event.getY();
+            updateHoverHint();
+            setCursor(hoveredId == 0 ? Cursor.OPEN_HAND : Cursor.HAND);
+        });
+        setOnMouseExited(event -> {
+            mouseX = Double.NaN;
+            mouseY = Double.NaN;
             updateHoverHint();
         });
-        setOnMouseExited(e -> {
-            mouseX = Double.NaN; mouseY = Double.NaN; hoveredId = 0;
-            updateHoverHint();
+        setOnMousePressed(event -> {
+            if (event.getButton() != MouseButton.PRIMARY && event.getButton() != MouseButton.MIDDLE) return;
+            Point2D world = camera.toWorld(event.getX(),event.getY());
+            dragging = event.getButton() == MouseButton.PRIMARY ? headerAt(world.getX(),world.getY()) : 0;
+            if (dragging != 0) dragOffset = world.subtract(positions.get(dragging));
+            panPoint = new Point2D(event.getX(),event.getY());
+            setCursor(Cursor.CLOSED_HAND);
+            event.consume();
         });
-        setOnMousePressed(e -> {
-            if (e.getButton() != MouseButton.PRIMARY) return;
-            dragging = headerAt(e.getX(), e.getY());
-            if (dragging != 0) {
-                dragOffset = new Point2D(e.getX(), e.getY()).subtract(positions.get(dragging));
-                setCursor(Cursor.CLOSED_HAND);
-                e.consume();
+        setOnMouseDragged(event -> {
+            if (panPoint == null) return;
+            Point2D pointer = new Point2D(event.getX(),event.getY());
+            Point2D delta = pointer.subtract(panPoint);
+            if (delta.magnitude() == 0) return;
+            if (following) manualNavigation.run();
+            if (dragging == 0) camera.pan(delta.getX(),delta.getY());
+            else {
+                Point2D location = camera.toWorld(pointer.getX(),pointer.getY()).subtract(dragOffset);
+                positions.put(dragging,location);
             }
+            panPoint = pointer;
+            draw();
+            event.consume();
         });
-        setOnMouseDragged(e -> {
-            if (dragging == 0) return;
-            positions.put(dragging, new Point2D(Math.max(18, e.getX() - dragOffset.getX()),
-                Math.max(18, e.getY() - dragOffset.getY())));
-            extent(); draw(); e.consume();
+        setOnMouseReleased(event -> { dragging = 0; panPoint = null; setCursor(Cursor.OPEN_HAND); });
+        setOnScroll(event -> {
+            if (event.getDeltaY() == 0) return;
+            zoom(Math.exp(Math.max(-.55,Math.min(.55,event.getDeltaY()*.0032))),event.getX(),event.getY());
+            event.consume();
         });
-        setOnMouseReleased(e -> { dragging = 0; setCursor(Cursor.DEFAULT); });
+        addEventHandler(ZoomEvent.ZOOM,event -> {
+            zoom(event.getZoomFactor(),event.getX(),event.getY());
+            event.consume();
+        });
+    }
+
+    void onManualNavigation(Runnable handler) { manualNavigation = handler; }
+
+    void setFollowing(boolean value) {
+        following = value;
+        if (following && !autoPaused && !focusAction()) fitAll();
+        if (!following) camera.stop();
+    }
+
+    void stopFollowingMotion() {
+        autoPaused = true;
+        if (following) camera.stop();
+    }
+
+    void resumeFollowingMotion() {
+        autoPaused = false;
+        if (following) focusAction();
+    }
+
+    int zoomPercent() { return (int)Math.round(camera.scale()*100); }
+
+    void zoom(double factor) { zoom(factor,viewportWidth/2,viewportHeight/2); }
+
+    private void zoom(double factor, double atX, double atY) {
+        manualNavigation.run();
+        camera.zoomAt(factor,atX,atY);
+    }
+
+    void fitAll() {
+        Rectangle2D bounds = null;
+        for (long id : nodes.keySet()) bounds = union(bounds,cardBounds(id));
+        if (bounds != null) camera.fit(bounds,viewportWidth,viewportHeight,1.1);
+        else camera.reset();
+    }
+
+    private boolean focusAction() {
+        if (autoPaused || frame == null || frame.kind() == Kind.SNAPSHOT) return false;
+        Rectangle2D bounds = union(cardBounds(frame.from()),cardBounds(frame.to()));
+        bounds = union(bounds,cardBounds(frame.previousTarget()));
+        if (showValues) {
+            for (TransferValue value : frame.transfer().values())
+                if (value.reference() != 0) bounds = union(bounds,cardBounds(value.reference()));
+        }
+        if (bounds == null) return false;
+        camera.fit(bounds,viewportWidth,viewportHeight,1.28);
+        return true;
+    }
+
+    private static Rectangle2D union(Rectangle2D a, Rectangle2D b) {
+        if (a == null) return b;
+        if (b == null) return a;
+        double x = Math.min(a.getMinX(),b.getMinX()), y = Math.min(a.getMinY(),b.getMinY());
+        return new Rectangle2D(x,y,Math.max(a.getMaxX(),b.getMaxX())-x,Math.max(a.getMaxY(),b.getMaxY())-y);
+    }
+
+    void pulse(double seconds, boolean playing, double newProgress) {
+        if (playing) visualTime += seconds;
+        boolean moved = camera.advance(seconds);
+        if (moved || newProgress != progress) {
+            progress = newProgress;
+            draw();
+        }
     }
 
     private void setUnreachableHint(boolean show) {
@@ -108,24 +197,31 @@ final class DiagramCanvas extends Canvas {
     }
 
     void setViewport(double w, double h) {
-        viewportWidth = w; viewportHeight = h; extent(); draw();
+        viewportWidth = Math.max(1,w);
+        viewportHeight = Math.max(1,h);
+        setWidth(viewportWidth);
+        setHeight(viewportHeight);
+        if (following) focusAction();
+        draw();
     }
     void reset() {
         frame = null; previousWire = null; birthObject = 0; previouslyReachable = Set.of();
-        hoveredId = 0; positions.clear(); nodes.clear(); dragging = 0; extent(); draw();
+        hoveredId = 0; positions.clear(); nodes.clear(); dragging = 0; panPoint = null; camera.reset(); draw();
         refreshAccessible();
     }
     void setShowMethods(boolean show) {
         showMethods = show;
         if (show && overlaps()) arrange();
-        else { extent(); draw(); }
+        else { if (following) focusAction(); draw(); }
     }
     void setShowValues(boolean show) {
         showValues = show;
+        if (following) focusAction();
         refreshAccessible();
         draw();
     }
     void setFrame(Frame f, double p) {
+        boolean firstObjects = nodes.isEmpty() && !f.nodes().isEmpty();
         birthObject = f.kind() == Kind.CREATE && !nodes.containsKey(f.to()) ? f.to() : 0;
         previousWire = null;
         previouslyReachable = f.kind() == Kind.REWIRE
@@ -143,8 +239,9 @@ final class DiagramCanvas extends Canvas {
         positions.keySet().retainAll(nodes.keySet());
         if (!nodes.containsKey(dragging)) dragging = 0;
         for (Node node : graphOrder()) positions.computeIfAbsent(node.id(), id -> allocate(node));
+        if (following && !autoPaused && !focusAction() && firstObjects) fitAll();
         refreshAccessible();
-        extent(); draw();
+        draw();
     }
     void setProgress(double value) { progress = value; draw(); }
 
@@ -155,10 +252,8 @@ final class DiagramCanvas extends Canvas {
         if (showValues && frame != null && !frame.transfer().isEmpty()) {
             List<String> values = new ArrayList<>();
             for (TransferValue value : frame.transfer().values()) {
-                Node referenced = nodes.get(value.reference());
                 String label = value.parameter().isEmpty() ? "Rückgabe" : value.parameter();
-                values.add(label + ": " + (referenced == null ? value.text() : referenced.name())
-                    + (value.reference() != 0 ? " (Referenz)" : ""));
+                values.add(label + (value.reference() != 0 ? " als Referenz" : " = " + value.text()));
             }
             summary += ". " + String.join(", ", values);
         }
@@ -166,14 +261,16 @@ final class DiagramCanvas extends Canvas {
     }
 
     private void updateHoverHint() {
-        boolean onValues = valueLayout != null && (valueLayout.packet().contains(mouseX,mouseY)
-            || valueLayout.original() != null && valueLayout.original().contains(mouseX,mouseY));
+        boolean onValues = valueLayout != null && valueLayout.badge() != null
+            && valueLayout.badge().contains(mouseX,mouseY);
         if (onValues && !valueHint.getText().equals(valueLayout.details())) valueHint.setText(valueLayout.details());
         if (onValues != valueHintInstalled) {
             valueHintInstalled = onValues;
             if (onValues) Tooltip.install(this,valueHint);
             else { valueHint.hide(); Tooltip.uninstall(this,valueHint); }
         }
+        Point2D world = camera.toWorld(mouseX,mouseY);
+        hoveredId = headerAt(world.getX(),world.getY());
         Node hovered = nodes.get(hoveredId);
         setUnreachableHint(!onValues && hovered != null && !visiblyReachable(hovered));
     }
@@ -181,7 +278,7 @@ final class DiagramCanvas extends Canvas {
     void arrange() {
         hoveredId = 0; setUnreachableHint(false); positions.clear();
         for (Node node : graphOrder()) positions.put(node.id(), allocate(node));
-        extent(); draw();
+        fitAll(); draw();
     }
 
     private List<Node> graphOrder() {
@@ -280,16 +377,6 @@ final class DiagramCanvas extends Canvas {
     private double layoutHeight(Node n) {
         return showMethods ? methodsStart(n) + Math.max(n.methods().size() + 1, methods(n).size()) * METHOD + PAD : height(n);
     }
-    private void extent() {
-        double w = viewportWidth, h = viewportHeight;
-        for (Node n : nodes.values()) {
-            Point2D p = positions.get(n.id());
-            w = Math.max(w, p.getX() + W + 85);
-            h = Math.max(h, p.getY() + height(n) + 65);
-        }
-        setWidth(Math.max(100, w)); setHeight(Math.max(100, h));
-    }
-
     private record Curve(Point2D a, Point2D b, Point2D c, Point2D d) {
         Point2D at(double t) {
             double s = 1 - t;
@@ -411,7 +498,7 @@ final class DiagramCanvas extends Canvas {
         g.restore();
     }
 
-    private void drawBirthMarker(GraphicsContext g, double reveal, Curve creation) {
+    private void drawBirthMarker(GraphicsContext g, double reveal) {
         if (!birthAnimating()) return;
         Point2D center = positions.get(birthObject).add(W/2, HEADER/2);
         if (reveal < .65) {
@@ -425,9 +512,7 @@ final class DiagramCanvas extends Canvas {
             plus(g,center.getX(),center.getY(),7,ACTION);
             g.restore();
         }
-        if (creation != null && progress < .45) {
-            dot(g,creation.at(smooth(progress/.45)),ACTION);
-        }
+
     }
 
     private Point2D callPosition(Curve path, boolean reverse, double t) {
@@ -438,9 +523,12 @@ final class DiagramCanvas extends Canvas {
             Point2D to = methodPoint(frame.to(), returning ? frame.caller() : frame.method());
             if (from != null && to != null) return from.multiply(1-t).add(to.multiply(t));
         }
-        long id = frame.to() != 0 ? frame.to() : frame.from();
-        Point2D p = positions.get(id);
-        return p == null ? null : p.add(W/2+(t-.5)*40,2);
+        Point2D source = positions.get(frame.from());
+        Point2D destination = positions.get(frame.to());
+        // When the other side is outside the graph, cross the top edge of the card.
+        if (source == null && destination != null) return destination.add(W/2,-52*(1-t));
+        if (destination == null && source != null) return source.add(W/2,-52*t);
+        return null;
     }
 
     private Rectangle2D cardBounds(long id) {
@@ -449,57 +537,44 @@ final class DiagramCanvas extends Canvas {
         return node == null || p == null ? null : new Rectangle2D(p.getX(),p.getY(),W,height(node));
     }
 
-    private ValueFlowOverlay.Target referenceTarget(long id) {
-        Node node = nodes.get(id);
-        return node == null ? null : new ValueFlowOverlay.Target(node.name(),cardBounds(id));
+    private Point2D transferPoint(Curve path, boolean reverse, Curve creation) {
+        if (frame.kind() == Kind.CREATE) {
+            double t = smooth(Math.min(1,progress/.45));
+            if (creation != null) return creation.at(t);
+            Point2D position = positions.get(frame.to());
+            return position == null ? null : position.add(W/2,HEADER/2);
+        }
+        return callPosition(path,reverse,smooth(Math.min(1,progress/.70)));
     }
 
-    private ValueFlowOverlay.Layout layoutValues(Curve path, boolean reverse, Curve creation) {
+    private ValueFlowOverlay.Layout layoutValues(Point2D worldPoint) {
         if (!showValues || frame == null || frame.transfer().isEmpty() || progress >= 1) return null;
-        boolean returning = frame.kind() == Kind.EXIT;
-        String sourceMethod = returning ? frame.method() : frame.caller();
-        String targetMethod = returning ? frame.caller() : frame.method();
-        Point2D start = methodPoint(frame.from(),sourceMethod);
-        Point2D destination = methodPoint(frame.to(),targetMethod);
-        boolean creating = frame.kind() == Kind.CREATE;
-        double travelEnd = creating ? .45 : .70;
-        double t=smooth(Math.min(1,progress/travelEnd));
-        Point2D point;
-        if (creating) {
-            Point2D p=positions.get(frame.to());
-            point=creation != null ? creation.at(t) : p == null ? null : p.add(W/2,HEADER/2);
-            if (creation != null) start=creation.a;
-        } else {
-            point=callPosition(path,reverse,t);
-            if (path != null) start=path.at(reverse ? 1 : 0);
-        }
-        if (point == null) point=new Point2D(Math.max(28,viewportWidth/2-100+t*65),52);
-        if (destination == null && start != null && returning) destination=start.add(40,-35);
-        if (destination != null && progress > travelEnd) {
-            double arrive=smooth(Math.min(1,(progress-travelEnd)/.15));
-            point=point.multiply(1-arrive).add(destination.multiply(arrive));
-        }
-        double reveal = birthReveal();
-        List<Rectangle2D> occupied = nodes.keySet().stream()
-            .filter(id -> id != birthObject || reveal >= .45).map(this::cardBounds).toList();
-        return ValueFlowOverlay.layout(frame.transfer(),point,frame.from() == 0 ? null : start,
-            progress >= travelEnd+.15,returning,getWidth(),getHeight(),cardBounds(frame.from()),
-            cardBounds(frame.to()),occupied,returning ? RETURN : ACTION,this::referenceTarget);
+        Point2D screen = worldPoint != null ? camera.toScreen(worldPoint)
+            : new Point2D(getWidth()/2-45+90*smooth(progress),72);
+        return ValueFlowOverlay.layout(frame.transfer(),screen,getWidth(),getHeight(),progress,
+            id -> camera.toScreen(cardBounds(id)));
+    }
+
+    private void applyCamera(GraphicsContext g) {
+        g.translate(camera.x(),camera.y());
+        g.scale(camera.scale(),camera.scale());
+    }
+
+    private void drawGrid(GraphicsContext g) {
+        g.setFill(Color.web("#E6E6EB"));
+        for (double x = 10; x < getWidth(); x += 24)
+            for (double y = 10; y < getHeight(); y += 24) g.fillOval(x,y,1.5,1.5);
     }
 
     private void draw() {
         GraphicsContext g = getGraphicsContext2D();
         double w = getWidth(), h = getHeight();
         g.setFill(Color.WHITE); g.fillRect(0,0,w,h);
-        g.setFill(Color.web("#E6E6EB"));
-        if (w * h < 4_000_000) {
-            for (double x = 10; x < w; x += 24)
-                for (double y = 10; y < h; y += 24) g.fillOval(x,y,1.5,1.5);
-        }
+        drawGrid(g);
         if (nodes.isEmpty()) {
-            valueLayout=layoutValues(null,false,null);
+            valueLayout=layoutValues(null);
             if (valueLayout != null) {
-                ValueFlowOverlay.drawPackets(g,valueLayout);
+                ValueFlowOverlay.drawBadge(g,valueLayout);
                 updateHoverHint();
                 return;
             }
@@ -523,7 +598,11 @@ final class DiagramCanvas extends Canvas {
         Curve actual = travelling ? matching : null;
         Curve callPath = matching != null ? matching : isCall() && progress < 1 ? directCurve() : null;
         boolean reverseCall = matching != null && frame.kind() == Kind.EXIT;
-        valueLayout = layoutValues(callPath,reverseCall,creation);
+        Point2D moving = isCall() || frame.kind() == Kind.CREATE
+            ? transferPoint(callPath,reverseCall,creation) : null;
+        valueLayout = layoutValues(moving);
+        g.save();
+        applyCamera(g);
         for (Node node : nodes.values()) {
             for (int i=0; i<node.fields().size(); i++) {
                 Node target = nodes.get(node.fields().get(i).target());
@@ -543,23 +622,30 @@ final class DiagramCanvas extends Canvas {
             paintCurve(g,callPath,eventColor(),2,true);
         if (rewire != null) partialWire(g, rewire);
         if (creation != null && progress < .45) paintCurve(g,creation,ACTION,1.8,true);
-        ValueFlowOverlay.drawTether(g,valueLayout);
+        g.restore();
+        ValueFlowOverlay.drawArrows(g,valueLayout);
+        g.save();
+        applyCamera(g);
         for (Node node : nodes.values()) {
             if (birthAnimating() && node.id()==birthObject && reveal < 1) drawBirthCard(g,node,reveal);
             else card(g,node);
         }
-        drawBirthMarker(g,reveal,creation);
+        drawBirthMarker(g,reveal);
         if (rewire != null) {
             Point2D start = rewire.curve.a, end = rewire.curve.at(rewire.length);
             g.setStroke(rewire.color()); g.setLineWidth(2.2);
             g.strokeOval(start.getX()-7,start.getY()-7,14,14);
             dot(g,end,rewire.color());
         }
-        if (travelling) {
-            Point2D point = callPosition(callPath,reverseCall,smooth(Math.min(1,progress/.70)));
-            if (point != null) dot(g,point,eventColor());
+        boolean creationTravelling = creation != null && progress < .45;
+        if (moving != null && (travelling || creationTravelling || valueLayout != null)) {
+            g.save();
+            if (!travelling && !creationTravelling) g.setGlobalAlpha(valueLayout.opacity());
+            dot(g,moving,eventColor());
+            g.restore();
         }
-        ValueFlowOverlay.drawPackets(g,valueLayout);
+        g.restore();
+        ValueFlowOverlay.drawBadge(g,valueLayout);
         updateHoverHint();
     }
     private Color eventColor() { return frame.kind() == Kind.EXIT ? RETURN : ACTION; }
@@ -713,7 +799,7 @@ final class DiagramCanvas extends Canvas {
     private void gear(GraphicsContext g,double x,double y,Color color) {
         g.setStroke(color); g.setLineWidth(1.7);
         g.strokeOval(x-5,y-5,10,10);
-        double angle = (System.nanoTime()/35_000_000.0)*.08;
+        double angle = visualTime*2.3;
         for (int i=0;i<8;i++) {
             double a=angle+i*Math.PI/4;
             g.strokeLine(x+6*Math.cos(a),y+6*Math.sin(a),x+8.5*Math.cos(a),y+8.5*Math.sin(a));

@@ -98,7 +98,7 @@ public final class ValueFlowIntegrationTest {
             "Unexpected scalar: "+value+"; expected "+parameter+" = "+text);
     }
     private static void control(Path dir,long seq,boolean enabled) throws Exception {
-        Wire.writeControl(dir.resolve("control"),new Control("values-test",seq,System.currentTimeMillis(),180,"",enabled));
+        Wire.writeControl(dir.resolve("control"),new Control("values-test",seq,System.currentTimeMillis(),180,"",enabled,false));
     }
     private static Frame await(Path dir,long seq) throws Exception {
         for(int i=0;i<500;i++) {

@@ -16,7 +16,7 @@ public final class Wire {
     public static final int MIN_DELAY = 100;
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
-    public static final int VERSION = 6;
+    public static final int VERSION = 7;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
@@ -31,7 +31,7 @@ public final class Wire {
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                         long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
                         String gcCompleted, Transfer transfer) {}
-    public record Control(String client, long acknowledged, long heartbeat, int delay, String gcRequest, boolean showValues) {
+    public record Control(String client, long acknowledged, long heartbeat, int delay, String gcRequest, boolean showValues, boolean paused) {
         public boolean live() {
             long age = System.currentTimeMillis() - heartbeat;
             return age >= -1000 && age < LEASE_MS;
@@ -79,14 +79,14 @@ public final class Wire {
     public static void writeControl(Path path, Control control) throws IOException {
         write(path, out -> {
             out.writeInt(VERSION); out.writeUTF(control.client); out.writeLong(control.acknowledged);
-            out.writeLong(control.heartbeat); out.writeInt(control.delay); out.writeUTF(control.gcRequest); out.writeBoolean(control.showValues);
+            out.writeLong(control.heartbeat); out.writeInt(control.delay); out.writeUTF(control.gcRequest); out.writeBoolean(control.showValues); out.writeBoolean(control.paused);
         });
     }
 
     public static Control readControl(Path path) throws IOException {
         try (var in = input(path)) {
             version(in);
-            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt(), in.readUTF(), in.readBoolean());
+            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt(), in.readUTF(), in.readBoolean(), in.readBoolean());
             if (control.delay < 0 || control.delay > MAX_DELAY) throw new IOException("Invalid delay");
             return control;
         }

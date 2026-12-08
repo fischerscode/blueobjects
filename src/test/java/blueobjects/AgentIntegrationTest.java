@@ -49,6 +49,13 @@ public class AgentIntegrationTest {
             check(Wire.readFrame(session.resolve("frame")).sequence() == first.sequence(),
                 "Program must wait until animation acknowledged");
             check(!Files.exists(project.resolve("done")), "Code may not run ahead of animation");
+            long pausedUntil = System.nanoTime() + (Wire.LEASE_MS + 450)*1_000_000L;
+            while (System.nanoTime() < pausedUntil) {
+                control(session, seq, 180, "", true);
+                Thread.sleep(100);
+            }
+            check(Wire.readFrame(session.resolve("frame")).sequence() == first.sequence(),
+                "A live pause must outlast the animation watchdog");
             seq = first.sequence();
             control(session, seq, 180);
             boolean transfer = false, back = false, exceptionExit = false, implicitExit = false;
@@ -101,13 +108,17 @@ public class AgentIntegrationTest {
                 .anyMatch(f -> f.name().equals("number") && f.value().equals("22")), "Updated field value");
             check(after.activities().stream().noneMatch(c -> c.object() != 0), "Instance call stack must be empty");
             seq = after.sequence();
-            control(session, seq, 180);
+            control(session, seq, 0, "", true);
             Files.createFile(project.resolve("go2"));
             Frame pending = await(session, seq);
             while (pending.kind() == Kind.SNAPSHOT) {
-                seq = pending.sequence(); control(session, seq, 180); pending = await(session, seq);
+                seq = pending.sequence();
+                control(session, seq, 0, "", true);
+                pending = await(session, seq);
             }
-            check(!Files.exists(project.resolve("done2")), "Second call should be paused");
+            Thread.sleep(250);
+            check(Wire.readFrame(session.resolve("frame")).sequence() == pending.sequence()
+                && !Files.exists(project.resolve("done2")), "Pause must also hold at original speed");
             // Close the UI during an unacknowledged event; it must release the user thread.
             Files.deleteIfExists(session.resolve("control"));
             waitFile(project.resolve("done2"), 100);
@@ -137,7 +148,7 @@ public class AgentIntegrationTest {
             Files.deleteIfExists(session.resolve("control"));
             Files.createFile(project.resolve("quit"));
             check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "VM failed to stop");
-            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, release on close, original speed, bench names, generated names, method inventory, String values, rewires, visible reachability, manual garbage collection, distinct object creation and chained constructors");
+            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, pause across watchdog, release on close, original speed, bench names, generated names, method inventory, String values, rewires, visible reachability, manual garbage collection, distinct object creation and chained constructors");
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
@@ -152,7 +163,11 @@ public class AgentIntegrationTest {
         control(dir, sequence, delay, "");
     }
     private static void control(Path dir, long sequence, int delay, String gcRequest) throws Exception {
-        Wire.writeControl(dir.resolve("control"), new Control("test", sequence, System.currentTimeMillis(), delay, gcRequest, false));
+        control(dir, sequence, delay, gcRequest, false);
+    }
+    private static void control(Path dir, long sequence, int delay, String gcRequest, boolean paused) throws Exception {
+        Wire.writeControl(dir.resolve("control"), new Control("test", sequence, System.currentTimeMillis(),
+            delay, gcRequest, false, paused));
     }
     private static Frame await(Path dir, long sequence) throws Exception {
         for (int i = 0; i < 500; i++) {
