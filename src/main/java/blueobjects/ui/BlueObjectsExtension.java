@@ -16,7 +16,7 @@ public final class BlueObjectsExtension extends Extension {
 
     @Override public boolean isCompatible() { return getExtensionsAPIVersionMajor() == 3; }
     @Override public String getName() { return "BlueObjects"; }
-    @Override public String getVersion() { return "0.8.0"; }
+    @Override public String getVersion() { return "0.9.0"; }
     @Override public String getDescription() { return "Live-Objektdiagramm mit animierten Methodenaufrufen"; }
 
     @Override public void startup(BlueJ bluej) {

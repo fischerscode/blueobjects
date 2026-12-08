@@ -4,7 +4,7 @@ BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die 
 
 ## Windows Portable
 
-Die Version 0.8.0 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-0.8.0-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und die Beispielprojekte sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
+Die Version 0.9.0 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-0.9.0-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und die Beispielprojekte sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
 
 ## Installation in bestehendem BlueJ 6.0.1
 
