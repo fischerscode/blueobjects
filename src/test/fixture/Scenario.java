@@ -42,10 +42,12 @@ public class Scenario {
         Files.writeString(Path.of("ready"), "ready");
         waitFor("go");
         // Several changes between method boundaries, with the final connection unchanged.
-        Counter replacement = a.makeReplacement();
-        a.rewire(replacement);
-        a.rewire(null);
-        replacement.increase(); // An active receiver remains visibly rooted.
+        {
+            Counter replacement = a.makeReplacement();
+            a.rewire(replacement);
+            a.rewire(null);
+            replacement.increase();
+        }
         a.rewire(b);
         Counter independent = new Counter(88);
         java.lang.ref.Reference.reachabilityFence(independent);

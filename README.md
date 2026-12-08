@@ -39,10 +39,11 @@ Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
 - Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
 - Ein blauer Punkt fließt bei Aufrufen zum Empfänger, ein grüner bei der Rückkehr. Bei eindeutiger Zielreferenz wird das passende Attributkabel genutzt, andernfalls eine direkte gestrichelte Verbindung.
 - Mit **Werte** stehen Parameter und Rückgabewerte als kleine Beschriftung am Punkt. Referenzen erscheinen als violette Pfeile zur jeweiligen Objektkarte. Der Tooltip der Beschriftung zeigt weitere erfasste Werte.
+- Gestrichelte Pfeile von einer Methodenreihe zeigen Objekte, die der Aufruf über Parameter oder lokale Variablen hält. Beim Zeigen auf die Reihe erscheinen die Variablennamen. Mehrere Variablen mit demselben Ziel teilen sich einen Pfeil.
 - **Folgen** schwenkt und zoomt sanft auf die beteiligten Objekte. Mit dem Mausrad oder den Zoomschaltflächen lässt sich der Ausschnitt manuell ändern. Den Hintergrund ziehen verschiebt die Ansicht. Die Prozent-Schaltfläche passt alle Karten ins Fenster ein.
 - Die **Pause** hält den Punkt und den beobachteten Programmablauf an einer instrumentierten Stelle an. Die Leertaste pausiert und setzt fort. Die Kamera lässt sich dabei manuell bedienen.
 - **Referenzänderungen:** Das alte Kabel wird gestrichelt und zieht sich zurück zum Anschluss; dann wächst das neue Kabel vom Attribut zum Zielobjekt. Auch vorübergehende Änderungen innerhalb genau einer Methode werden beobachtet und animiert.
-- **Garbage Collection:** Karten ohne sichtbaren Pfad von der Objektbank oder einem aktiven Empfänger werden grau und gestrichelt umrandet. Der **GC**-Button fordert die Garbage Collection in der Projekt-VM an. Noch erreichbare Objekte bleiben erhalten; eine Freigabe ist nicht garantiert.
+- **Garbage Collection:** Karten ohne sichtbaren Pfad von der Objektbank, einem Methodenempfänger oder einer beobachteten Methodenreferenz werden grau und gestrichelt umrandet. Auch wartende Aufrufe zählen. Der **GC**-Button fordert die Garbage Collection in der Projekt-VM an.
 - Am Kopf lassen sich Karten verschieben; das Raster-Symbol ordnet sie automatisch entlang der Objektbeziehungen an.
 - Der Tempo-Regler kontrolliert die tatsächliche Java-Ausführung. Bei `1×` dauert eine Animationsphase 750 ms. **Originaltempo** deaktiviert die Verzögerungen, lässt das Diagramm aber weiter aktualisieren. Schließen des Fensters beendet die Verzögerung sofort.
 
@@ -71,7 +72,7 @@ BlueJ JVM                                   Projekt-JVM
 - Die Aufrufereignisse kommen aus der echten Ausführung. Der Weg über ein Attribut wird anhand der aktuellen Objektbeziehungen abgeleitet; bei echten Aliasen oder lokalen Variablen ist das im Quellcode verwendete Attribut nicht allgemein beweisbar.
 - Wertpakete gibt es in den Animationsstufen für instrumentierte Aufrufe, Rückgaben und den zuerst beobachteten Konstruktorrumpf. **Originaltempo** erzeugt keine Wertpakete. Bibliotheksreferenzen erhalten eine Identitätsmarke, aber keine eigene Objektkarte.
 - Direkte Attributzuweisungen sind animiert. Referenzänderungen über nicht instrumentierte Bibliotheken, Reflection oder Arrays erscheinen in regulären Momentaufnahmen, ohne eigene Zuweisungsanimation.
-- Grau bedeutet nur, dass eine Instanz im **sichtbaren** Objektgraphen keine Wurzel mehr besitzt. Lokale Variablen, statische Felder, Bibliotheken oder der BlueJ-Debugger können sie weiterhin halten. Nur eine tatsächlich gelöschte schwache Referenz lässt die Karte verschwinden.
+- Grau zeigt fehlende Erreichbarkeit im **sichtbaren** Objektgraphen. Der Agent liest Referenzvariablen an Aufruf- und Referenzzuweisungsgrenzen. Lokale Variablen benötigen Debug-Informationen. Statische Felder, Bibliotheken und der BlueJ-Debugger können weitere Referenzen halten. Die Karte verschwindet, sobald die schwache Referenz gelöscht ist.
 - Verzögert wird an Methoden- und Referenzzuweisungsgrenzen, nicht nach jeder Anweisung. Beobachtung kann das Timing zeitkritischen nebenläufigen Codes beeinflussen. Konstruktoren werden erst nach der Initialisierung des Empfängers instrumentiert.
 
 ## Build

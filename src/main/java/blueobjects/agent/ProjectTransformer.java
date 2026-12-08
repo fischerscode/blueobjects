@@ -2,24 +2,34 @@ package blueobjects.agent;
 
 import org.objectweb.asm.*;
 import org.objectweb.asm.commons.AdviceAdapter;
+import org.objectweb.asm.commons.AnalyzerAdapter;
 import org.objectweb.asm.commons.Method;
 
 import java.lang.instrument.ClassFileTransformer;
 import java.security.ProtectionDomain;
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.stream.Collectors;
 import blueobjects.protocol.MethodNames;
 import blueobjects.protocol.Wire;
 
 final class ProjectTransformer implements ClassFileTransformer {
     private static final Type TRACE = Type.getType(RuntimeTrace.class);
     private static final Type OBJECT = Type.getType(Object.class);
-    private static final Method ENTER = new Method("enter", "(Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;II)V");
-    private static final Method EXIT = new Method("exit", "()V");
+    private static final Method ENTER = new Method("enter", "(Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;I)V");
+    private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;)V");
+    private static final Method EXIT = new Method("exit", "(Z)V");
     private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;Z)V");
     private static final Method BEFORE_REFERENCE = new Method("beforeReferenceWrite", "(Ljava/lang/Object;Ljava/lang/String;)J");
     private static final Method REFERENCE = new Method("referenceWritten", "(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
     private final Path project;
+
+    private static final class MethodAnalyzer extends AnalyzerAdapter {
+        MethodAnalyzer(String owner, int access, String name, String descriptor) {
+            super(Opcodes.ASM9, owner, access, name, descriptor, null);
+        }
+        void instrumentWith(MethodVisitor visitor) { mv = visitor; }
+    }
 
     ProjectTransformer(Path project) { this.project = project; }
 
@@ -43,7 +53,7 @@ final class ProjectTransformer implements ClassFileTransformer {
             || !belongsTo(project, domain)) return null;
         try {
             ClassReader reader = new ClassReader(original);
-            var parameterNames = ParameterNames.read(reader);
+            var variables = MethodVariables.read(reader);
             // Preserve existing stack-map frames. The new exception handler uses no locals.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
@@ -55,10 +65,14 @@ final class ProjectTransformer implements ClassFileTransformer {
                         || method.equals("<clinit>")) return mv;
                     Type[] arguments = Type.getArgumentTypes(descriptor);
                     Type returnType = Type.getReturnType(descriptor);
-                    String names = parameterNames.getOrDefault(method + descriptor, "");
-                    return new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
+                    MethodVariables methodVariables = variables.get(method + descriptor);
+                    String names = String.join("|", methodVariables.parameterNames());
+                    // The analyzer sees the original instructions and slot numbers.
+                    var analyzer = new MethodAnalyzer(name, access, method, descriptor);
+                    AdviceAdapter advice = new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
                         private final Label start = new Label(), end = new Label(), handler = new Label();
                         private boolean entered;
+                        private int label = -1;
                         @Override protected void onMethodEnter() {
                             if ((access & Opcodes.ACC_STATIC) != 0) visitInsn(ACONST_NULL);
                             else loadThis();
@@ -66,11 +80,12 @@ final class ProjectTransformer implements ClassFileTransformer {
                             push(MethodNames.signature(name.replace('/', '.'), method, params));
                             int count = Math.min(arguments.length, Wire.MAX_TRANSFER_VALUES);
                             int primitiveMask = 0;
-                            if (count == 0) visitInsn(ACONST_NULL);
+                            if (arguments.length == 0) visitInsn(ACONST_NULL);
                             else {
-                                push(count);
+                                push(arguments.length);
                                 newArray(OBJECT);
-                                for (int i = 0; i < count; i++) {
+                                for (int i = 0; i < arguments.length; i++) {
+                                    if (i >= count && primitive(arguments[i])) continue;
                                     dup();
                                     push(i);
                                     loadArg(i);
@@ -83,10 +98,43 @@ final class ProjectTransformer implements ClassFileTransformer {
                             }
                             push(names);
                             push(primitiveMask);
-                            push(arguments.length);
                             invokeStatic(TRACE, ENTER);
                             mark(start);
                             entered = true;
+                        }
+                        @Override public void visitLabel(Label original) {
+                            label++;
+                            super.visitLabel(original);
+                        }
+                        private void sampleLocals() {
+                            if (!entered || analyzer.locals == null
+                                || (method.equals("<init>") && !analyzer.locals.isEmpty()
+                                    && analyzer.locals.getFirst() == Opcodes.UNINITIALIZED_THIS)) return;
+                            var slots = methodVariables.visibleReferences(label, analyzer.locals);
+                            if (slots.isEmpty()) visitInsn(ACONST_NULL);
+                            else {
+                                push(slots.size());
+                                newArray(OBJECT);
+                                for (int i = 0; i < slots.size(); i++) {
+                                    dup();
+                                    push(i);
+                                    super.visitVarInsn(ALOAD, slots.get(i).index());
+                                    arrayStore(OBJECT);
+                                }
+                            }
+                            push(slots.stream().map(slot -> (slot.parameter() ? "p" : "l") + slot.name())
+                                .collect(Collectors.joining("|")));
+                            invokeStatic(TRACE, LOCALS);
+                        }
+                        @Override public void visitMethodInsn(int opcode, String owner, String method, String descriptor,
+                                                              boolean isInterface) {
+                            sampleLocals();
+                            super.visitMethodInsn(opcode, owner, method, descriptor, isInterface);
+                        }
+                        @Override public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap,
+                                                                     Object... arguments) {
+                            sampleLocals();
+                            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
                         }
                         @Override public void visitFieldInsn(int opcode, String owner, String field, String type) {
                             // Capture the old identity before the write, and report only after
@@ -94,6 +142,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                             // and stack maps, including exception handlers and constructors.
                             if (entered && opcode == PUTFIELD && (type.startsWith("L") || type.startsWith("["))
                                 && !type.equals("Ljava/lang/String;")) {
+                                sampleLocals();
                                 String key = owner.replace('/', '.') + "." + field;
                                 super.visitInsn(DUP2);
                                 super.visitInsn(POP);
@@ -112,6 +161,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                         @Override protected void onMethodExit(int opcode) {
                             if (opcode == ATHROW) return; // the catch-all below keeps the stack balanced
                             if (opcode == RETURN) {
+                                push(true);
                                 invokeStatic(TRACE, EXIT);
                                 return;
                             }
@@ -130,12 +180,15 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 mark(handler);
                                 visitFrame(F_NEW, 0, new Object[0], 1,
                                     new Object[]{"java/lang/Throwable"});
+                                push(false);
                                 invokeStatic(TRACE, EXIT);
                                 mv.visitInsn(ATHROW);
                             }
                             super.visitMaxs(maxStack, maxLocals);
                         }
                     };
+                    analyzer.instrumentWith(advice);
+                    return analyzer;
                 }
             }, ClassReader.EXPAND_FRAMES);
             return writer.toByteArray();

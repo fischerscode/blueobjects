@@ -95,9 +95,10 @@ public class AgentIntegrationTest {
                 "Constructor exit should refresh initialized attributes");
             check(creationEvents.stream().anyMatch(f -> f.kind()==Kind.CREATE && f.from()==0 && f.to()!=replacement),
                 "Creation from static/BlueJ entry point has no object creator");
-            check(!node(rewires.get(0), b.id()).visiblyReachable(), "Detached object should be grey even while a local variable retains it");
+            check(node(rewires.get(0), b.id()).visiblyReachable(), "The caller's local still holds the detached object");
             check(node(rewires.get(0), replacement).visiblyReachable(), "New target should become reachable");
-            check(!node(rewires.get(1), replacement).visiblyReachable(), "Removing the link should gray the replacement");
+            check(node(rewires.get(1), replacement).visiblyReachable(), "Removing the link must preserve a local root");
+            check(!node(rewires.get(2), replacement).visiblyReachable(), "Leaving the block should release the local root");
             check(node(rewires.get(2), b.id()).visiblyReachable(), "Restored path should remove the grey state");
             check(entries.stream().anyMatch(f -> f.to()==replacement && f.method().endsWith(".increase()")
                 && node(f,replacement).visiblyReachable()), "An active receiver must be rooted");

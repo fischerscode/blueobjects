@@ -13,6 +13,8 @@
 | `vorneEntfernen()` | Der Pfeil der Liste wechselt zum nächsten Knoten. |
 | `beispielFuellen()` | Die Ausgangsliste wird wieder aufgebaut. |
 
+Gestrichelte Pfeile an den Methodenreihen zeigen, welche Objekte ein Aufruf über Parameter oder lokale Variablen hält. Zeige auf die Methodenreihe, um die Variablennamen zu sehen.
+
 **Folgen** bewegt die Kamera mit der Aktion. Mit dem Mausrad, **+** und **−** lässt sich zoomen. Ziehen am freien Hintergrund verschiebt den Ausschnitt. Die Prozent-Schaltfläche zeigt wieder alle Karten. **Folgen** kann nach manueller Navigation erneut eingeschaltet werden.
 
 Die Pause-Schaltfläche oder **Leertaste** hält die Animation und den beobachteten Programmablauf am nächsten instrumentierten Punkt an. Der Ausschnitt bleibt dabei manuell bedienbar.

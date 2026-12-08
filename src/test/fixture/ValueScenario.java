@@ -18,6 +18,19 @@ public final class ValueScenario {
         boolean invert(boolean flag) { return !flag; }
         char letter(char character) { return character; }
         Piece empty() { return null; }
+        Piece fresh() { return new Piece(503); }
+        void hold(long wide, int a, int b, int c, int d, int e, int f, int g, Piece target) {
+            Piece held = target;
+            target = null;
+            echo(held);
+            {
+                Piece scoped = new Piece(502);
+                echo(scoped);
+            }
+            nothing(52);
+            Piece returned = fresh();
+            echo(returned);
+        }
         void nothing(int number) {}
         int throwing() { throw new IllegalStateException("test"); }
         @Override public String toString() { throw new AssertionError("Do not stringify object values"); }
@@ -48,6 +61,7 @@ public final class ValueScenario {
         signal("values-ready");
         waitFor("values-off");
         sender.receiver.nothing(51);
+        sender.receiver.hold(1L, 2, 3, 4, 5, 6, 7, 8, new Piece(501));
         signal("values-off-done");
         waitFor("values-on");
         sender.send();

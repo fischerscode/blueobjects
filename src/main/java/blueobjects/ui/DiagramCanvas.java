@@ -30,10 +30,10 @@ final class DiagramCanvas extends Canvas {
     private long birthObject;
     private Set<Long> previouslyReachable = Set.of();
     private final Tooltip unreachableHint = new Tooltip(
-        "Ohne sichtbare Wurzel (Objektbank/aktive Methoden). Andere Referenzen können das Objekt noch halten.");
+        "Ohne sichtbaren Pfad von der Objektbank oder einer aktiven Methode.");
     private boolean hintInstalled;
-    private final Tooltip valueHint = new Tooltip();
-    private boolean valueHintInstalled;
+    private final Tooltip detailHint = new Tooltip();
+    private boolean detailHintInstalled;
     private ValueFlowOverlay.Layout valueLayout;
     private double mouseX = Double.NaN, mouseY = Double.NaN;
     private boolean showValues;
@@ -55,9 +55,9 @@ final class DiagramCanvas extends Canvas {
         unreachableHint.setShowDelay(Duration.millis(400));
         unreachableHint.setWrapText(true);
         unreachableHint.setMaxWidth(300);
-        valueHint.setShowDelay(Duration.millis(260));
-        valueHint.setWrapText(true);
-        valueHint.setMaxWidth(360);
+        detailHint.setShowDelay(Duration.millis(260));
+        detailHint.setWrapText(true);
+        detailHint.setMaxWidth(360);
         setOnMouseMoved(event -> {
             mouseX = event.getX();
             mouseY = event.getY();
@@ -147,6 +147,11 @@ final class DiagramCanvas extends Canvas {
             for (TransferValue value : frame.transfer().values())
                 if (value.reference() != 0) bounds = union(bounds,cardBounds(value.reference()));
         }
+        if (showMethods) for (Activity activity : frame.activities()) {
+            if (!activity.running() || (activity.object() != frame.from() && activity.object() != frame.to())) continue;
+            for (MethodReference reference : activity.references())
+                bounds = union(bounds,cardBounds(reference.target()));
+        }
         if (bounds == null) return false;
         camera.fit(bounds,viewportWidth,viewportHeight,1.28);
         return true;
@@ -211,6 +216,7 @@ final class DiagramCanvas extends Canvas {
     }
     void setShowMethods(boolean show) {
         showMethods = show;
+        refreshAccessible();
         if (show && overlaps()) arrange();
         else { if (following) focusAction(); draw(); }
     }
@@ -257,22 +263,59 @@ final class DiagramCanvas extends Canvas {
             }
             summary += ". " + String.join(", ", values);
         }
+        if (showMethods && frame != null) {
+            Set<String> details = new LinkedHashSet<>();
+            for (Activity activity : frame.activities()) {
+                if (!activity.running()) continue;
+                for (String reference : referenceDetails(activity)) {
+                    Node owner = nodes.get(activity.object());
+                    details.add((owner == null ? "" : owner.name() + ".") + MethodNames.display(activity.method())
+                        + " · " + reference);
+                }
+            }
+            if (!details.isEmpty()) summary += ". " + String.join(", ", details);
+        }
         setAccessibleText(summary);
     }
 
     private void updateHoverHint() {
-        boolean onValues = valueLayout != null && valueLayout.badge() != null
-            && valueLayout.badge().contains(mouseX,mouseY);
-        if (onValues && !valueHint.getText().equals(valueLayout.details())) valueHint.setText(valueLayout.details());
-        if (onValues != valueHintInstalled) {
-            valueHintInstalled = onValues;
-            if (onValues) Tooltip.install(this,valueHint);
-            else { valueHint.hide(); Tooltip.uninstall(this,valueHint); }
-        }
         Point2D world = camera.toWorld(mouseX,mouseY);
+        String details = valueLayout != null && valueLayout.badge() != null && valueLayout.badge().contains(mouseX,mouseY)
+            ? valueLayout.details() : methodHint(world);
+        if (!details.equals(detailHint.getText())) detailHint.setText(details);
+        boolean hasDetails = !details.isEmpty();
+        if (hasDetails != detailHintInstalled) {
+            detailHintInstalled = hasDetails;
+            if (detailHintInstalled) Tooltip.install(this,detailHint);
+            else { detailHint.hide(); Tooltip.uninstall(this,detailHint); }
+        }
         hoveredId = headerAt(world.getX(),world.getY());
         Node hovered = nodes.get(hoveredId);
-        setUnreachableHint(!onValues && hovered != null && !visiblyReachable(hovered));
+        setUnreachableHint(details.isEmpty() && hovered != null && !visiblyReachable(hovered));
+    }
+
+    private String methodHint(Point2D pointer) {
+        if (!showMethods || frame == null) return "";
+        Set<String> lines = new LinkedHashSet<>();
+        for (Activity activity : frame.activities()) {
+            Point2D point = methodPoint(activity.object(), activity.method());
+            Rectangle2D bounds = cardBounds(activity.object());
+            if (point != null && bounds != null && bounds.contains(pointer)
+                    && Math.abs(pointer.getY() - point.getY()) < METHOD / 2) {
+                lines.addAll(referenceDetails(activity));
+            }
+        }
+        return String.join("\n", lines);
+    }
+
+    private List<String> referenceDetails(Activity activity) {
+        List<String> details = new ArrayList<>();
+        for (MethodReference reference : activity.references()) {
+            Node target = nodes.get(reference.target());
+            if (target != null) details.add((reference.parameter() ? "Parameter " : "Lokale Variable ")
+                + reference.name() + " → " + target.name());
+        }
+        return details;
     }
 
     void arrange() {
@@ -388,7 +431,11 @@ final class DiagramCanvas extends Canvas {
         Point2D p = positions.get(from.id()), q = positions.get(target.id());
         double sy = p.getY() + HEADER + row * FIELD + FIELD / 2;
         double ty = q.getY() + HEADER / 2;
-        if (from.id() == target.id() || Math.abs(p.getX()-q.getX()) < W * .8) {
+        return sideCurve(p, q, sy, ty);
+    }
+
+    private static Curve sideCurve(Point2D p, Point2D q, double sy, double ty) {
+        if (Math.abs(p.getX()-q.getX()) < W * .8) {
             double sx=p.getX()+W, tx=q.getX()+W;
             return new Curve(new Point2D(sx,sy), new Point2D(sx+72,sy),
                 new Point2D(tx+72,ty), new Point2D(tx,ty));
@@ -398,6 +445,32 @@ final class DiagramCanvas extends Canvas {
         double bend = Math.max(52, Math.abs(tx-sx)*.45);
         return new Curve(new Point2D(sx,sy), new Point2D(sx+(right?bend:-bend),sy),
             new Point2D(tx+(right?-bend:bend),ty), new Point2D(tx,ty));
+    }
+
+    private void drawMethodReferences(GraphicsContext g, double reveal) {
+        if (!showMethods) return;
+        Set<Curve> drawn = new HashSet<>();
+        for (Activity activity : frame.activities()) {
+            Point2D row = methodPoint(activity.object(), activity.method());
+            if (row == null || (activity.object() == birthObject && reveal < .95)) continue;
+            Point2D source = positions.get(activity.object());
+            Color color = activity.running() ? ACTION : MUTED;
+            for (MethodReference reference : activity.references()) {
+                long id = reference.target();
+                if (!nodes.containsKey(id) || (id == birthObject && reveal < .95)) continue;
+                Point2D target = positions.get(id);
+                // Land below attribute wires to distinguish the two kinds of references.
+                Curve curve = sideCurve(source, target, row.getY(), target.getY() + HEADER * .72);
+                if (!drawn.add(curve)) continue;
+                paintCurve(g, curve, color, 1.35, true);
+                Point2D start = curve.a();
+                g.setFill(Color.WHITE);
+                g.fillOval(start.getX() - 3.5, start.getY() - 3.5, 7, 7);
+                g.setStroke(color);
+                g.strokeOval(start.getX() - 3.5, start.getY() - 3.5, 7, 7);
+                arrow(g, curve, color);
+            }
+        }
     }
 
     private boolean isCall() {
@@ -622,6 +695,7 @@ final class DiagramCanvas extends Canvas {
             paintCurve(g,callPath,eventColor(),2,true);
         if (rewire != null) partialWire(g, rewire);
         if (creation != null && progress < .45) paintCurve(g,creation,ACTION,1.8,true);
+        drawMethodReferences(g, reveal);
         g.restore();
         ValueFlowOverlay.drawArrows(g,valueLayout);
         g.save();

@@ -29,6 +29,7 @@ public final class ValueFlowIntegrationTest {
             List<Frame> off = collect(session,initial.sequence(),project.resolve("values-off-done"),false);
             check(off.stream().anyMatch(f -> f.kind()==Kind.ENTER && method(f,"nothing")),"Disabled call was not observed");
             check(off.stream().allMatch(f -> f.transfer().isEmpty()),"Opt-in must not publish values while off");
+            checkMethodReferences(off);
 
             long seq=off.getLast().sequence();
             control(session,seq,true);
@@ -71,10 +72,47 @@ public final class ValueFlowIntegrationTest {
             Files.deleteIfExists(session.resolve("control"));
             Files.createFile(project.resolve("values-quit"));
             check(process.waitFor(5,TimeUnit.SECONDS) && process.exitValue()==0,"Project VM did not stop");
-            System.out.println("PASS: opt-in, real named parameters, primitive and reference returns, aliases, null/void/throw, constructors and payload limits");
+            System.out.println("PASS: values, active and waiting method references, lexical scope and reference returns");
         } finally {
             if (process.isAlive()) { process.destroyForcibly(); process.waitFor(); }
         }
+    }
+
+    private static void checkMethodReferences(List<Frame> frames) {
+        Frame entry = find(frames,Kind.ENTER,"hold");
+        long target = piece(entry,501).id();
+        check(piece(entry,501).visiblyReachable() && references(entry,"hold").contains(new MethodReference("target",target,true)),
+            "A parameter beyond the value display limit must keep its object reachable");
+        List<Frame> echoes = frames.stream().filter(f -> f.kind()==Kind.ENTER && method(f,"echo")).toList();
+        Frame echo = echoes.getFirst();
+        check(references(echo,"hold").equals(List.of(new MethodReference("held",target,false))),
+            "A local in the waiting caller keeps its object, and the reassigned parameter must disappear");
+        check(references(echo,"echo").contains(new MethodReference("reference",target,true)) && piece(echo,501).visiblyReachable(),
+            "Copying the reference must give both frames the same object without dimming it");
+        Frame scoped = echoes.get(1);
+        long scopedId = piece(scoped,502).id();
+        check(references(scoped,"hold").contains(new MethodReference("scoped",scopedId,false)),
+            "A block-local reference must be visible inside its scope");
+        Frame afterScope = frames.stream().filter(f -> f.kind()==Kind.ENTER && method(f,"nothing")).reduce((a,b) -> b).orElseThrow();
+        check(references(afterScope,"hold").stream().noneMatch(r -> r.target()==scopedId)
+            && !piece(afterScope,502).visiblyReachable(),"Leaving the scope must release its visible root");
+        Frame returning = find(frames,Kind.EXIT,"fresh");
+        long returned = piece(returning,503).id();
+        check(piece(returning,503).visiblyReachable(),"A reference being returned stays reachable with values disabled");
+        Frame received = echoes.getLast();
+        check(piece(received,503).visiblyReachable()
+            && references(received,"hold").contains(new MethodReference("returned",returned,false)),
+            "The returned reference must remain reachable through the receiving variable");
+    }
+
+    private static Node piece(Frame frame, int value) {
+        return frame.nodes().stream().filter(n -> n.type().endsWith("$Piece")
+            && n.fields().stream().anyMatch(f -> f.name().equals("value") && f.value().equals(Integer.toString(value))))
+            .findFirst().orElseThrow();
+    }
+
+    private static List<MethodReference> references(Frame frame, String name) {
+        return frame.activities().stream().filter(a -> a.method().contains("."+name+"(")).findFirst().orElseThrow().references();
     }
 
     private static List<Frame> collect(Path session,long seq,Path done,boolean enabled) throws Exception {

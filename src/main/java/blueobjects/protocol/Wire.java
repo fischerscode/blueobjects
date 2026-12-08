@@ -16,12 +16,18 @@ public final class Wire {
     public static final int MIN_DELAY = 100;
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
-    public static final int VERSION = 7;
+    public static final int MAX_FRAME_REFERENCES = 256;
+    public static final int VERSION = 8;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
                        boolean visiblyReachable) {}
-    public record Activity(long thread, long object, String method, boolean running) {}
+    public record MethodReference(String name, long target, boolean parameter) {}
+    public record Activity(long thread, long object, String method, boolean running, List<MethodReference> references) {
+        public Activity(long thread, long object, String method, boolean running) {
+            this(thread, object, method, running, List.of());
+        }
+    }
     public record TransferValue(String parameter, String text, long reference) {}
     public record Transfer(List<TransferValue> values, int omitted) {
         public static final Transfer EMPTY = new Transfer(List.of(), 0);
@@ -109,6 +115,10 @@ public final class Wire {
             for (Activity activity : f.activities) {
                 out.writeLong(activity.thread); out.writeLong(activity.object);
                 out.writeUTF(activity.method); out.writeBoolean(activity.running);
+                out.writeInt(activity.references.size());
+                for (MethodReference reference : activity.references) {
+                    out.writeUTF(reference.name); out.writeLong(reference.target); out.writeBoolean(reference.parameter);
+                }
             }
             out.writeUTF(f.gcCompleted);
             out.writeInt(f.transfer.omitted);
@@ -143,7 +153,14 @@ public final class Wire {
             }
             List<Activity> activities = new ArrayList<>();
             for (int n = count(in, 1000); n > 0; n--) {
-                activities.add(new Activity(in.readLong(), in.readLong(), in.readUTF(), in.readBoolean()));
+                long thread = in.readLong(), object = in.readLong();
+                String activityMethod = in.readUTF();
+                boolean running = in.readBoolean();
+                List<MethodReference> references = new ArrayList<>();
+                for (int m = count(in, MAX_FRAME_REFERENCES); m > 0; m--) {
+                    references.add(new MethodReference(in.readUTF(), in.readLong(), in.readBoolean()));
+                }
+                activities.add(new Activity(thread, object, activityMethod, running, List.copyOf(references)));
             }
             String gcCompleted = in.readUTF();
             int omitted = count(in, 255);
