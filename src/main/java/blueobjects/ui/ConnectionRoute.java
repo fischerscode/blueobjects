@@ -40,7 +40,7 @@ final class ConnectionRoute {
     private ConnectionRoute() {}
 
     static Point2D outsideCards(Point2D point, List<Rectangle2D> cards) {
-        if (cards.stream().noneMatch(card -> card.contains(point))) return point;
+        if (cards.stream().noneMatch(card -> touchesMarker(point,card))) return point;
         Point2D nearest = point;
         double distance = Double.POSITIVE_INFINITY;
         for (Rectangle2D card : cards) {
@@ -48,13 +48,19 @@ final class ConnectionRoute {
                     new Point2D(card.getMinX()-9,point.getY()), new Point2D(card.getMaxX()+9,point.getY()),
                     new Point2D(point.getX(),card.getMinY()-9), new Point2D(point.getX(),card.getMaxY()+9))) {
                 double gap = candidate.distance(point);
-                if (gap < distance && cards.stream().noneMatch(other -> other.contains(candidate))) {
+                if (gap < distance && cards.stream().noneMatch(other -> touchesMarker(candidate,other))) {
                     nearest = candidate;
                     distance = gap;
                 }
             }
         }
         return nearest;
+    }
+
+    private static boolean touchesMarker(Point2D point, Rectangle2D card) {
+        double margin = 8;
+        return point.getX() >= card.getMinX()-margin && point.getX() <= card.getMaxX()+margin
+            && point.getY() >= card.getMinY()-margin && point.getY() <= card.getMaxY()+margin;
     }
 
     static Point2D cardEdge(Rectangle2D card, Point2D point) {
