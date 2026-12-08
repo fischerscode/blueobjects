@@ -24,10 +24,11 @@ final class ConnectionRoute {
 
         Point2D a() { return segments.getFirst().a(); }
         Point2D d() { return segments.getLast().d(); }
+        double length() { return segments.stream().mapToDouble(Segment::length).sum(); }
 
         Point2D at(double t) {
             if (segments.size()==1) return segments.getFirst().at(t);
-            double distance = t * segments.stream().mapToDouble(Segment::length).sum();
+            double distance = t * length();
             for (Segment segment : segments) {
                 double length = segment.length();
                 if (distance <= length && length > 0) return segment.at(distance/length);
@@ -71,6 +72,13 @@ final class ConnectionRoute {
         return factor == 0 ? center.add(0,-halfHeight) : center.add(ray.multiply(1/factor));
     }
 
+    static Curve between(Point2D start, Point2D end, List<Rectangle2D> cards) {
+        if (cards.stream().anyMatch(card -> card.contains(start) || card.contains(end))) return null;
+        if (clears(start,end,cards)) return new Curve(List.of(line(start,end)));
+        List<Point2D> route = detour(start,end,end,cards);
+        return route == null ? null : fitCorners(route,cards);
+    }
+
     /** A floating marker can reach any side of a card. Reserve space outside it for the arrowhead. */
     static Curve toCard(Point2D start, Rectangle2D target, List<Rectangle2D> cards) {
         if (target.contains(start) || cards.stream().anyMatch(card -> card.contains(start))) return null;
@@ -88,24 +96,40 @@ final class ConnectionRoute {
                 new Point2D(x,target.getMinY()),new Point2D(x,target.getMaxY()))) {
             Point2D approach = end.add(end.getX()==target.getMinX() ? -14 : end.getX()==target.getMaxX() ? 14 : 0,
                 end.getY()==target.getMinY() ? -14 : end.getY()==target.getMaxY() ? 14 : 0);
-            List<Double> xs = new ArrayList<>(List.of(start.getX(),approach.getX()));
-            List<Double> ys = new ArrayList<>(List.of(start.getY(),approach.getY()));
-            for (Rectangle2D card : corridor) {
-                xs.add(card.getMinX()-14); xs.add(card.getMaxX()+14);
-                ys.add(card.getMinY()-14); ys.add(card.getMaxY()+14);
-            }
-            for (double lane : xs) {
-                List<Point2D> route = List.of(start,new Point2D(lane,start.getY()),new Point2D(lane,approach.getY()),approach,end);
-                double length = Math.abs(start.getX()-lane) + Math.abs(approach.getX()-lane) + Math.abs(approach.getY()-start.getY());
-                if (length < distance && clears(route,corridor)) { best = route; distance = length; }
-            }
-            for (double lane : ys) {
-                List<Point2D> route = List.of(start,new Point2D(start.getX(),lane),new Point2D(approach.getX(),lane),approach,end);
-                double length = Math.abs(start.getY()-lane) + Math.abs(approach.getY()-lane) + Math.abs(approach.getX()-start.getX());
-                if (length < distance && clears(route,corridor)) { best = route; distance = length; }
-            }
+            List<Point2D> route = detour(start,approach,end,corridor);
+            if (route == null) continue;
+            double length = length(route);
+            if (length < distance) { best = route; distance = length; }
         }
         return best == null ? null : fitCorners(best,corridor);
+    }
+
+    private static List<Point2D> detour(Point2D start, Point2D approach, Point2D end, List<Rectangle2D> cards) {
+        List<Double> xs = new ArrayList<>(List.of(start.getX(),approach.getX()));
+        List<Double> ys = new ArrayList<>(List.of(start.getY(),approach.getY()));
+        for (Rectangle2D card : cards) {
+            xs.add(card.getMinX()-14); xs.add(card.getMaxX()+14);
+            ys.add(card.getMinY()-14); ys.add(card.getMaxY()+14);
+        }
+        List<Point2D> best = null;
+        double distance = Double.POSITIVE_INFINITY;
+        for (double lane : xs) {
+            List<Point2D> route = List.of(start,new Point2D(lane,start.getY()),new Point2D(lane,approach.getY()),approach,end);
+            double length = length(route);
+            if (length < distance && clears(route,cards)) { best = route; distance = length; }
+        }
+        for (double lane : ys) {
+            List<Point2D> route = List.of(start,new Point2D(start.getX(),lane),new Point2D(approach.getX(),lane),approach,end);
+            double length = length(route);
+            if (length < distance && clears(route,cards)) { best = route; distance = length; }
+        }
+        return best;
+    }
+
+    private static double length(List<Point2D> route) {
+        double distance = 0;
+        for (int i=1;i<route.size();i++) distance += route.get(i-1).distance(route.get(i));
+        return distance;
     }
 
     private static double clamp(double value, double min, double max) {

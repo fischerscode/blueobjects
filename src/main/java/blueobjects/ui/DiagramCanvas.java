@@ -19,6 +19,7 @@ import java.util.*;
 
 final class DiagramCanvas extends Canvas {
     private static final double W = 250, HEADER = 58, FIELD = 28, METHOD = 30, PAD = 9, GAP = 97;
+    private static final double RETURN_PORT_GAP = 22;
     private static final Color INK = Color.web("#1D1D1F"), MUTED = Color.web("#6E6E73"),
         ACTIVE = Color.web("#007AFF"), ACTION = Color.web("#0066D6"), RETURN = Color.web("#237344"),
         EDGE = Color.web("#7D7D85"), BORDER = Color.web("#D9D9DF"), EXPRESSION = Color.web("#5742A0"),
@@ -27,6 +28,8 @@ final class DiagramCanvas extends Canvas {
     private final Map<Long, Point2D> positions = new LinkedHashMap<>();
     private final Map<SideWire, Curve> wirePaths = new HashMap<>();
     private List<Rectangle2D> routeObstacles;
+    private Curve returnRoute;
+    private boolean returnRouteComputed;
     private Map<Long, Node> nodes = new LinkedHashMap<>();
     private Frame frame;
     private Curve previousWire;
@@ -158,6 +161,13 @@ final class DiagramCanvas extends Canvas {
         for (long target : transferredParameters) bounds = union(bounds,cardBounds(target));
         for (ArgumentOrigin argument : frame.origins().arguments())
             bounds = union(bounds,cardBounds(argument.binding().object()));
+        if (frame.kind() == Kind.EXIT) {
+            Curve route = returnCurve();
+            if (route != null) for (var segment : route.segments()) {
+                for (Point2D point : List.of(segment.a(),segment.b(),segment.c(),segment.d()))
+                    bounds = union(bounds,new Rectangle2D(point.getX(),point.getY(),0,0));
+            }
+        }
         if (showValues) {
             for (TransferValue value : frame.transfer().values())
                 if (value.reference() != 0) bounds = union(bounds,cardBounds(value.reference()));
@@ -565,6 +575,8 @@ final class DiagramCanvas extends Canvas {
     private void invalidateRoutes() {
         wirePaths.clear();
         routeObstacles = null;
+        returnRoute = null;
+        returnRouteComputed = false;
     }
 
     private List<Rectangle2D> cards() {
@@ -750,6 +762,54 @@ final class DiagramCanvas extends Canvas {
         return new Curve(a, new Point2D(a.getX(),y), new Point2D(d.getX(),y), d);
     }
 
+    private Curve returnCurve() {
+        if (returnRouteComputed) return returnRoute;
+        returnRouteComputed = true;
+        if (frame.from() == frame.to()) return null;
+        Rectangle2D from = cardBounds(frame.from()), to = cardBounds(frame.to());
+        if (from == null || to == null) return null;
+        double space = 2*RETURN_PORT_GAP + 12;
+        if (from.getMaxX()+space <= to.getMinX()) returnRoute = routeReturn(from,to,true,false);
+        else if (to.getMaxX()+space <= from.getMinX()) returnRoute = routeReturn(from,to,false,true);
+        if (returnRoute == null) {
+            Curve left = routeReturn(from,to,false,false), right = routeReturn(from,to,true,true);
+            returnRoute = right == null || (left != null && left.length() <= right.length()) ? left : right;
+        }
+        return returnRoute;
+    }
+
+    private Curve routeReturn(Rectangle2D from, Rectangle2D to, boolean fromRight, boolean toRight) {
+        Point2D start = returnPort(from,methodPoint(frame.from(),frame.method()).getY(),fromRight);
+        Point2D end = returnPort(to,methodPoint(frame.to(),frame.caller()).getY(),toRight);
+        return ConnectionRoute.between(start,end,cards());
+    }
+
+    private static Point2D returnPort(Rectangle2D card, double y, boolean right) {
+        return new Point2D(right ? card.getMaxX()+RETURN_PORT_GAP : card.getMinX()-RETURN_PORT_GAP,y);
+    }
+
+    private void drawReturnLeads(GraphicsContext g, Curve path) {
+        Point2D start = path.a(), end = path.d();
+        Point2D sender = returnRowEdge(cardBounds(frame.from()),start);
+        Point2D recipient = returnRowEdge(cardBounds(frame.to()),end);
+        g.setStroke(EDGE); g.setLineWidth(1.7); g.setLineDashes(6,5);
+        g.strokeLine(sender.getX(),sender.getY(),start.getX(),start.getY());
+        g.strokeLine(end.getX(),end.getY(),recipient.getX(),recipient.getY());
+        g.setLineDashes();
+        drawOpenArrowTip(g,end,recipient);
+    }
+
+    private static Point2D returnRowEdge(Rectangle2D card, Point2D port) {
+        return new Point2D(port.getX() < card.getMinX() ? card.getMinX() : card.getMaxX(),port.getY());
+    }
+
+    private ValueFlowOverlay.BadgeSide returnBadgeSide(Curve route) {
+        Rectangle2D from = cardBounds(frame.from()), to = cardBounds(frame.to());
+        if (route.a().getX() < from.getMinX() && route.d().getX() < to.getMinX()) return ValueFlowOverlay.BadgeSide.LEFT;
+        if (route.a().getX() > from.getMaxX() && route.d().getX() > to.getMaxX()) return ValueFlowOverlay.BadgeSide.RIGHT;
+        return ValueFlowOverlay.BadgeSide.ABOVE;
+    }
+
     private Curve creationCurve() {
         if (!hasCreator()) return null;
         Point2D from = positions.get(frame.from()), to = positions.get(birthObject);
@@ -806,6 +866,8 @@ final class DiagramCanvas extends Canvas {
         // When the other side is outside the graph, cross the top edge of the card.
         if (source == null && destination != null) return destination.add(W/2,-52*(1-t));
         if (destination == null && source != null) return source.add(W/2,-52*t);
+        if (destination != null && frame.kind() == Kind.EXIT)
+            return ConnectionRoute.outsideCards(destination.add(W/2,-20),cards());
         return null;
     }
 
@@ -825,11 +887,12 @@ final class DiagramCanvas extends Canvas {
         return callPosition(path,smooth(Math.min(1,progress/.70)));
     }
 
-    private ValueFlowOverlay.Layout layoutValues(Point2D worldPoint) {
+    private ValueFlowOverlay.Layout layoutValues(Point2D worldPoint, Curve returnPath) {
         if (!showValues || frame == null || frame.transfer().isEmpty() || progress >= 1) return null;
         Point2D screen = worldPoint != null ? camera.toScreen(worldPoint)
             : new Point2D(getWidth()/2-45+90*smooth(progress),72);
-        return ValueFlowOverlay.layout(frame.transfer(),screen,getWidth(),getHeight(),progress);
+        ValueFlowOverlay.BadgeSide side = returnPath == null ? ValueFlowOverlay.BadgeSide.ABOVE : returnBadgeSide(returnPath);
+        return ValueFlowOverlay.layout(frame.transfer(),screen,getWidth(),getHeight(),progress,side);
     }
 
     private static Point2D benchAnchor(Point2D position) { return position.add(-28, 17); }
@@ -1010,7 +1073,7 @@ final class DiagramCanvas extends Canvas {
         g.setFill(Color.WHITE); g.fillRect(0,0,w,h);
         drawGrid(g);
         if (nodes.isEmpty()) {
-            valueLayout=layoutValues(null);
+            valueLayout=layoutValues(null,null);
             if (valueLayout != null) {
                 ValueFlowOverlay.drawBadge(g,valueLayout);
                 updateHoverHint();
@@ -1034,10 +1097,12 @@ final class DiagramCanvas extends Canvas {
         RewireVisual rewire = rewireVisual();
         Binding receiver = frame.origins().receiver();
         Curve receiverPath = frame.kind() == Kind.ENTER && receiver != null ? bindingCurve(receiver,frame.to()) : null;
-        Curve callPath = receiverPath != null ? receiverPath : isCall() ? directCurve() : null;
+        Curve returnPath = frame.kind() == Kind.EXIT ? returnCurve() : null;
+        Curve callPath = frame.kind() == Kind.EXIT ? returnPath : receiverPath != null ? receiverPath
+            : frame.kind() == Kind.ENTER ? directCurve() : null;
         Point2D moving = isCall() || frame.kind() == Kind.CREATE
             ? transferPoint(callPath,creation) : null;
-        valueLayout = layoutValues(moving);
+        valueLayout = layoutValues(moving,returnPath);
         g.save();
         applyCamera(g);
         for (Node node : nodes.values()) {
@@ -1054,7 +1119,10 @@ final class DiagramCanvas extends Canvas {
                 arrow(g, curve, wireColor);
             }
         }
-        if (travelling && callPath != null && receiverPath == null) paintCurve(g,callPath,EDGE,1.7,true);
+        if (travelling && callPath != null && receiverPath == null) {
+            paintCurve(g,callPath,EDGE,1.7,true);
+            if (returnPath != null) drawReturnLeads(g,returnPath);
+        }
         if (rewire != null) partialWire(g, rewire);
         if (creation != null && progress < .45) paintCurve(g,creation,ACTION,1.8,true);
         drawMethodReferences(g, reveal);

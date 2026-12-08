@@ -18,11 +18,12 @@ final class ValueFlowOverlay {
     private static final Font LABEL_FONT = Font.font("Monospaced", 12);
     private static final int MAX_LABELS = 3;
 
+    enum BadgeSide { ABOVE, LEFT, RIGHT }
     record Layout(Rectangle2D badge, String label, String details, double opacity) {}
 
     private ValueFlowOverlay() {}
 
-    static Layout layout(Transfer transfer, Point2D point, double width, double height, double progress) {
+    static Layout layout(Transfer transfer, Point2D point, double width, double height, double progress, BadgeSide side) {
         List<String> labels = new ArrayList<>();
         List<String> details = new ArrayList<>();
         int scalarCount = 0;
@@ -45,8 +46,13 @@ final class ValueFlowOverlay {
             Text measure = new Text(label);
             measure.setFont(LABEL_FONT);
             double badgeWidth = Math.ceil(measure.getLayoutBounds().getWidth())+16;
-            badge = new Rectangle2D(clamp(point.getX()-badgeWidth/2,6,width-badgeWidth-6),
-                clamp(point.getY()-34,6,height-28),badgeWidth,22);
+            double x = switch (side) {
+                case ABOVE -> point.getX()-badgeWidth/2;
+                case LEFT -> point.getX()-badgeWidth-12;
+                case RIGHT -> point.getX()+12;
+            };
+            double y = point.getY() - (side == BadgeSide.ABOVE ? 34 : 11);
+            badge = new Rectangle2D(clamp(x,6,width-badgeWidth-6),clamp(y,6,height-28),badgeWidth,22);
         }
 
         double opacity = Math.min(1,Math.min(progress/.09,(1-progress)/.14));
