@@ -1,30 +1,30 @@
-public class Knoten extends Listenelement {
+public class Knoten implements Datenelement {
     private int wert;
-    private Listenelement nachfolger;
+    private Datenelement nachfolger;
 
-    public Knoten(int wert, Listenelement nachfolger) {
+    public Knoten(int wert, Datenelement nachfolger) {
         this.wert = wert;
         this.nachfolger = nachfolger;
     }
 
-    public int laenge() {
+    @Override public int laenge() {
         return 1 + nachfolger.laenge();
     }
 
-    public int summe() {
+    @Override public int summe() {
         return wert + nachfolger.summe();
     }
 
-    public Listenelement anhaengen(int wert) {
+    @Override public Datenelement anhaengen(int wert) {
         nachfolger = nachfolger.anhaengen(wert);
         return this;
     }
 
-    public Listenelement ohneErstes() {
+    @Override public Datenelement ohneErstes() {
         return nachfolger;
     }
 
-    public void setzeNachfolger(Listenelement nachfolger) {
+    public void setzeNachfolger(Datenelement nachfolger) {
         this.nachfolger = nachfolger;
     }
 }

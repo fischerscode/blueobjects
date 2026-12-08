@@ -58,12 +58,12 @@ def build(options):
         subprocess.run([jar, "--create", "--file", str(package / "launcher.jar"), "--main-class",
                         "blueobjects.portable.PortableLauncher", "-C", str(classes), "."], check=True)
 
-        for example in ("Kompositum", "Liste", "Verleih"):
+        for example in ("Liste", "Verleih"):
             shutil.copytree(ROOT / "examples" / example, package / example,
                             ignore=shutil.ignore_patterns("*.class", "*.ctxt", "__SHELL*"))
         starter = (HERE / "BlueObjects.cmd").read_text(encoding="ascii")
         (package / "BlueObjects.cmd").write_bytes(starter.replace("\n", "\r\n").encode("ascii"))
-        (package / "Projekt.txt").write_text("Kompositum\n", encoding="utf-8")
+        (package / "Projekt.txt").write_text("Liste\n", encoding="utf-8")
         shutil.copyfile(HERE / "ANLEITUNG.md", package / "ANLEITUNG.md")
         staged = work / output.name
         with ZipFile(staged, "w", ZIP_DEFLATED, compresslevel=1) as archive:

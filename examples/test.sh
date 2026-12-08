@@ -6,5 +6,3 @@ out="$(mktemp -d)"
 trap 'rm -rf "$out"' EXIT
 "${JAVA_BIN}javac" --release 21 -d "$out" Liste/*.java tests/ListeTest.java
 "${JAVA_BIN}java" -ea -cp "$out" ListeTest
-"${JAVA_BIN}javac" --release 21 -d "$out" Kompositum/*.java tests/DateibaumTest.java
-"${JAVA_BIN}java" -ea -cp "$out" DateibaumTest

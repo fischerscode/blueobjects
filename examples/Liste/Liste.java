@@ -1,14 +1,19 @@
 public class Liste {
-    private Listenelement erstes;
+    private Datenelement erstes;
 
     public Liste() {
-        Abschluss abschluss = new Abschluss();
-        Knoten eins = new Knoten(10, abschluss);
-        Knoten zwei = new Knoten(20, abschluss);
-        Knoten drei = new Knoten(30, abschluss);
-        eins.setzeNachfolger(zwei);
-        zwei.setzeNachfolger(drei);
-        erstes = eins;
+        beispielFuellen();
+    }
+
+    public void beispielFuellen() {
+        Datenelement ende = new Abschluss();
+        Datenelement dritter = new Knoten(30, ende);
+        Datenelement zweiter = new Knoten(20, dritter);
+        erstes = new Knoten(10, zweiter);
+    }
+
+    public void leeren() {
+        erstes = new Abschluss();
     }
 
     public int laenge() {

@@ -2,21 +2,22 @@
 
 1. Das ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Eine separate Java-Installation und Administratorrechte sind nicht nötig.
-3. Das Projekt **Kompositum** übersetzen und auf der Klasse `Dateibaum` mit `new Dateibaum()` den Beispielbaum erzeugen.
+3. Das Projekt **Liste** übersetzen und auf der Klasse `Liste` mit `new Liste()` die Kette `10 → 20 → 30 → Abschluss` erzeugen.
 4. Über **Werkzeuge → Live-Objektdiagramm** die Ansicht öffnen. Für die Vorführung **Werte** einschalten.
 
 | Methode | Was dabei sichtbar wird |
 | --- | --- |
-| `gesamtgroesse()` | Ordner fragen ihre Einträge nach der Größe. Die Zahlen fließen zurück. |
-| `dateiHinzufuegen(25)` | Ein violetter Pfeil zeigt auf den bisherigen Baum, während seine Referenz übergeben wird. |
-| `grossesBeispiel()` | Ein tieferer Baum entsteht. |
-| `kleinesBeispiel()` | Der kleine Beispielbaum wird erneut aufgebaut. |
+| `summe()` | Jeder Knoten fragt seinen Nachfolger. Die Teilsummen fließen zurück. |
+| `vorneEinfuegen(5)` | Der bisherige Kopf wird an den neuen Knoten übergeben. |
+| `anhaengen(40)` | Der Aufruf wandert bis zum Abschluss und fügt dort einen neuen Knoten ein. |
+| `vorneEntfernen()` | Der Pfeil der Liste wechselt zum nächsten Knoten. |
+| `beispielFuellen()` | Die Ausgangsliste wird wieder aufgebaut. |
 
 **Folgen** bewegt die Kamera mit der Aktion. Mit dem Mausrad, **+** und **−** lässt sich zoomen. Ziehen am freien Hintergrund verschiebt den Ausschnitt. Die Prozent-Schaltfläche zeigt wieder alle Karten. **Folgen** kann nach manueller Navigation erneut eingeschaltet werden.
 
 Die Pause-Schaltfläche oder **Leertaste** hält die Animation und den beobachteten Programmablauf am nächsten instrumentierten Punkt an. Der Ausschnitt bleibt dabei manuell bedienbar.
 
-Über **Projekt öffnen** sind auch **Liste** und **Verleih** verfügbar. In **Projekt.txt** lässt sich ein anderer Startordner eintragen. Einstellungen und Laufzeitdaten liegen im Ordner **Einstellungen**. Das Startprotokoll steht unter `Einstellungen/start.log`.
+Über **Projekt öffnen** ist auch **Verleih** verfügbar. In **Projekt.txt** lässt sich ein anderer Startordner eintragen. Einstellungen und Laufzeitdaten liegen im Ordner **Einstellungen**. Das Startprotokoll steht unter `Einstellungen/start.log`.
 
 ## Drittanbieter
 

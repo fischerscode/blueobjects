@@ -1,5 +1,13 @@
 public final class ListeTest {
     public static void main(String[] args) {
+        assert Datenelement.class.isInterface();
+        Datenelement abschluss = new Abschluss();
+        Datenelement knoten = abschluss.anhaengen(12);
+        assert knoten instanceof Knoten;
+        assert knoten.laenge() == 1 && knoten.summe() == 12;
+        assert knoten.ohneErstes() == abschluss;
+        assert abschluss.ohneErstes() == abschluss;
+
         Liste liste = new Liste();
         assert liste.laenge() == 3 && liste.summe() == 60;
         liste.anhaengen(40);
@@ -11,6 +19,10 @@ public final class ListeTest {
         liste.vorneEntfernen();
         liste.anhaengen(17);
         assert liste.laenge() == 1 && liste.summe() == 17;
-        System.out.println("PASS: linked list, recursion, rewiring, empty sentinel");
+        liste.beispielFuellen();
+        assert liste.laenge() == 3 && liste.summe() == 60;
+        liste.leeren();
+        assert liste.laenge() == 0 && liste.summe() == 0;
+        System.out.println("PASS: composite list, recursion, rewiring, sentinel identity and example helpers");
     }
 }

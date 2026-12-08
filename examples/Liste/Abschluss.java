@@ -1,17 +1,17 @@
-public class Abschluss extends Listenelement {
-    public int laenge() {
+public class Abschluss implements Datenelement {
+    @Override public int laenge() {
         return 0;
     }
 
-    public int summe() {
+    @Override public int summe() {
         return 0;
     }
 
-    public Listenelement anhaengen(int wert) {
+    @Override public Datenelement anhaengen(int wert) {
         return new Knoten(wert, this);
     }
 
-    public Listenelement ohneErstes() {
+    @Override public Datenelement ohneErstes() {
         return this;
     }
 }

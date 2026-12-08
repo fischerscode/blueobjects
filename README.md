@@ -21,15 +21,15 @@ Die JAR enthält den Agenten und die Erweiterung. Ein eigener Ribbon-Button steh
 
 Zum Deinstallieren BlueJ schließen, die JAR entfernen und neu starten.
 
-## Ausprobieren mit dem Kompositum
+## Ausprobieren mit der Kompositum-Liste
 
-Die Portable-Version öffnet das Projekt [Kompositum](examples/Kompositum/package.bluej). Nach dem Übersetzen genügt `new Dateibaum()`. Es baut einen kleinen Baum aus Ordnern und Dateien auf.
+Die Portable-Version öffnet das Projekt [Liste](examples/Liste/package.bluej). Nach dem Übersetzen baut `new Liste()` die Kette `10 → 20 → 30 → Abschluss` auf. `Knoten` und `Abschluss` implementieren beide `Datenelement`.
 
-- `gesamtgroesse()` addiert die Dateigrößen rekursiv. Mit **Werte** fließen die Zwischensummen zurück.
-- `dateiHinzufuegen(25)` erweitert den Baum. Die Referenz auf den bisherigen Baum ist während der Übergabe als Pfeil sichtbar.
-- `grossesBeispiel()` baut einen tieferen Baum auf. `kleinesBeispiel()` lädt den kleinen Baum erneut.
+- `summe()` addiert die Werte rekursiv. Mit **Werte** fließen die Zwischensummen zurück.
+- `vorneEinfuegen(5)` setzt einen Knoten vor den bisherigen Kopf. `anhaengen(40)` reicht den Wert bis zum Abschluss weiter.
+- `vorneEntfernen()` löst den ersten Knoten aus der Liste. `leeren()` setzt die Liste auf einen Abschluss. `beispielFuellen()` baut die Ausgangsliste erneut auf.
 
-Die Projekte [Liste](examples/Liste/package.bluej) und [Verleih](examples/Verleih/package.bluej) sind ebenfalls im Paket.
+Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
 
 ### Darstellung
 
