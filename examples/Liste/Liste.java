@@ -32,6 +32,13 @@ public class Liste {
         erstes = new Knoten(wert, erstes);
     }
 
+    public String einfuegenUndVergleichen(int wert) {
+        Datenelement alterKopf = erstes;
+        vorneEinfuegen(wert);
+        int alteSumme = alterKopf.summe();
+        return alteSumme + " → " + erstes.summe();
+    }
+
     public void vorneEntfernen() {
         erstes = erstes.ohneErstes();
     }

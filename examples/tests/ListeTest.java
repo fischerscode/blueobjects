@@ -21,6 +21,8 @@ public final class ListeTest {
         assert liste.laenge() == 1 && liste.summe() == 17;
         liste.beispielFuellen();
         assert liste.laenge() == 3 && liste.summe() == 60;
+        assert liste.einfuegenUndVergleichen(5).equals("60 → 65");
+        assert liste.laenge() == 4 && liste.summe() == 65;
         liste.leeren();
         assert liste.laenge() == 0 && liste.summe() == 0;
         System.out.println("PASS: composite list, recursion, rewiring, sentinel identity and example helpers");
