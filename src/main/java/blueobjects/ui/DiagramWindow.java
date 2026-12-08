@@ -5,6 +5,7 @@ import blueobjects.protocol.Wire.Frame;
 import blueobjects.protocol.Wire.Kind;
 import javafx.animation.AnimationTimer;
 import javafx.animation.PauseTransition;
+import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.*;
 import javafx.scene.Scene;
@@ -30,6 +31,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String PAUSE = "M8 4 V18 M15 4 V18";
     private static final String PLAY = "M7 4 L18 11 L7 18 Z";
     private static final String STEP = "M5 5 L14 11 L5 17 Z M17 5 V17";
+    private static final String INFO = "M20 11 A9 9 0 1 1 2 11 A9 9 0 1 1 20 11 M11 10 V16 M11 6 V7";
     private static final String FOLLOW = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M11 7 A4 4 0 1 1 11 15 A4 4 0 1 1 11 7";
     private static final String FIT = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M7 8 H15 V14 H7 Z";
     private static final String MINUS = "M5 11 H17";
@@ -151,10 +153,16 @@ final class DiagramWindow implements TraceClient.Listener {
             diagram.fitAll();
         });
 
+        ToggleButton legendButton = new ToggleButton("Legende",icon(INFO));
+        legendButton.getStyleClass().add("tool-button");
+        tooltip(legendButton,"Legende ein- oder ausblenden");
+        DiagramLegend legend = new DiagramLegend();
+        legend.prefWidthProperty().bind(Bindings.min(322,stage.widthProperty().multiply(.47)));
+
         HBox playback = group(pause,step,icon(GAUGE),speed,speedText);
         HBox overlays = group(methods,values,follow);
         HBox navigation = group(zoomOut,fit,zoomIn);
-        HBox tools = group(arrange,gc,status);
+        HBox tools = group(arrange,gc,legendButton,status);
         FlowPane header = new FlowPane(10,5,playback,overlays,navigation,tools);
         header.getStyleClass().add("toolbar");
         header.setPadding(new Insets(4,12,4,12));
@@ -171,6 +179,11 @@ final class DiagramWindow implements TraceClient.Listener {
         BorderPane root = new BorderPane();
         root.setTop(header);
         root.setCenter(viewport);
+        legendButton.selectedProperty().addListener((obs,before,selected) -> {
+            root.setRight(selected ? legend : null);
+            if (selected) legend.requestFocus();
+            else legendButton.requestFocus();
+        });
         Scene scene = new Scene(root);
         scene.getStylesheets().add(getClass().getResource("schulzeug.css").toExternalForm());
         stage.setScene(scene);
@@ -201,7 +214,10 @@ final class DiagramWindow implements TraceClient.Listener {
             }
         });
         scene.addEventFilter(KeyEvent.KEY_PRESSED,event -> {
-            if (event.getCode() == KeyCode.SPACE && !pause.isDisabled()
+            if (event.getCode() == KeyCode.ESCAPE && legendButton.isSelected()) {
+                legendButton.setSelected(false);
+                event.consume();
+            } else if (event.getCode() == KeyCode.SPACE && !pause.isDisabled()
                 && !(scene.getFocusOwner() instanceof ButtonBase)) {
                 pause.fire();
                 event.consume();

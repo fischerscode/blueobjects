@@ -24,6 +24,8 @@ Der blaue Punkt folgt dem beobachteten Empfängerpfeil. Die kleine violette Raut
 
 Drücke vor dem Aufruf **Pause** oder **Leertaste**. Mit **Schritt** oder **F8** gehst du dann von Ereignis zu Ereignis. Bei `vorneEinfuegen(5)` kannst du am Konstruktor mit `this`, am Ergebnis von `new` und an der Zuweisung zu `erstes` anhalten.
 
+BlueJ markiert im Java-Editor die Zeile des gezeigten Ereignisses. Bei `einfuegenUndVergleichen(5)` zeigt die Markierung, welcher der beiden Ausdrücke den Aufruf auslöst. Du kannst im Diagramm oder im markierten Editor mit **F8** weitergehen. Mit **Legende** blendest du daneben die Zeichen und Pfeile ein.
+
 Über **Projekt öffnen** ist auch **Verleih** verfügbar. In **Projekt.txt** lässt sich ein anderer Startordner eintragen. Einstellungen und Laufzeitdaten liegen im Ordner **Einstellungen**. Das Startprotokoll steht unter `Einstellungen/start.log`.
 
 ## Drittanbieter

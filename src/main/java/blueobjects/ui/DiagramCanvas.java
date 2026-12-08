@@ -839,13 +839,7 @@ final class DiagramCanvas extends Canvas {
         for (Node node : nodes.values()) {
             Point2D p = positions.get(node.id());
             if (node.onBench()) {
-                Point2D start = benchAnchor(p);
-                drawReferenceLine(g, start.add(6,0), p.add(0,17), INK, false);
-                g.setFill(Color.WHITE);
-                g.setStroke(INK);
-                g.fillRoundRect(start.getX()-7,start.getY()-5,14,10,3,3);
-                g.strokeRoundRect(start.getX()-7,start.getY()-5,14,10,3,3);
-                g.strokeLine(start.getX()-4,start.getY()+2,start.getX()+4,start.getY()+2);
+                drawBenchReference(g,benchAnchor(p),p.add(0,17));
             }
             if (showReceiverReference(node) && (node.id() != birthObject || reveal > 0)) {
                 Point2D start = thisAnchor(p);
@@ -855,15 +849,26 @@ final class DiagramCanvas extends Canvas {
                 // While the card unfolds, meet its real, scaled left edge.
                 double scale = node.id() == birthObject && birthAnimating() ? .24 + .76*reveal : 1;
                 Point2D end = p.add(W/2*(1-scale), HEADER/2+(40-HEADER/2)*scale);
-                drawReferenceLine(g, start.add(5,0), end, color, true);
-                g.setFill(Color.WHITE);
-                g.setStroke(color);
-                g.fillOval(start.getX()-5,start.getY()-5,10,10);
-                g.strokeOval(start.getX()-5,start.getY()-5,10,10);
+                drawReceiverReference(g,start,end,color);
             }
         }
         drawResultReference(g, moving);
         drawParameterTransfer(g, moving);
+    }
+
+    private static void drawBenchReference(GraphicsContext g, Point2D start, Point2D end) {
+        drawReferenceLine(g,start.add(6,0),end,INK,false);
+        g.setFill(Color.WHITE); g.setStroke(INK);
+        g.fillRoundRect(start.getX()-7,start.getY()-5,14,10,3,3);
+        g.strokeRoundRect(start.getX()-7,start.getY()-5,14,10,3,3);
+        g.strokeLine(start.getX()-4,start.getY()+2,start.getX()+4,start.getY()+2);
+    }
+
+    private static void drawReceiverReference(GraphicsContext g, Point2D start, Point2D end, Color color) {
+        drawReferenceLine(g,start.add(5,0),end,color,true);
+        g.setFill(Color.WHITE); g.setStroke(color);
+        g.fillOval(start.getX()-5,start.getY()-5,10,10);
+        g.strokeOval(start.getX()-5,start.getY()-5,10,10);
     }
 
     private boolean showingParameterTransfer() {
@@ -1073,14 +1078,14 @@ final class DiagramCanvas extends Canvas {
         if (moving != null && frame.resultReference() == 0 && (travelling || creationTravelling || valueLayout != null)) {
             g.save();
             if (!travelling && !creationTravelling) g.setGlobalAlpha(valueLayout.opacity());
-            dot(g,moving,eventColor());
+            if (frame.kind() == Kind.EXIT) returnMarker(g,moving);
+            else dot(g,moving,ACTION);
             g.restore();
         }
         g.restore();
         ValueFlowOverlay.drawBadge(g,valueLayout);
         updateHoverHint();
     }
-    private Color eventColor() { return frame.kind() == Kind.EXIT ? RETURN : ACTION; }
     private static double smooth(double p) { return p*p*(3-2*p); }
     private static void paintCurve(GraphicsContext g, Curve c, Color color, double width, boolean dashed) {
         g.setStroke(color); g.setLineWidth(width);
@@ -1127,6 +1132,64 @@ final class DiagramCanvas extends Canvas {
         g.setFill(color); g.fillOval(p.getX()-6.5,p.getY()-6.5,13,13);
     }
 
+    private static void returnMarker(GraphicsContext g, Point2D p) {
+        g.setFill(Color.WHITE); g.fillOval(p.getX()-9,p.getY()-9,18,18);
+        g.setStroke(RETURN); g.setLineWidth(1.7);
+        g.strokeOval(p.getX()-6.5,p.getY()-6.5,13,13);
+        g.setFill(RETURN); g.fillOval(p.getX()-3,p.getY()-3,6,6);
+    }
+
+    static void drawLegendGlyph(GraphicsContext g, DiagramLegend.Symbol glyph) {
+        Point2D start = new Point2D(4,11.5), end = new Point2D(40,11.5);
+        Point2D middle = start.midpoint(end);
+        Curve line = new Curve(start,start,end,end);
+        switch (glyph) {
+            case FIELD, VARIABLE -> {
+                boolean variable = glyph == DiagramLegend.Symbol.VARIABLE;
+                paintCurve(g,line,EDGE,1.5,variable);
+                if (variable) drawMethodPorts(g,line,EDGE,1);
+                arrow(g,line,EDGE);
+            }
+            case BENCH -> drawBenchReference(g,new Point2D(12,11.5),end);
+            case THIS -> drawReceiverReference(g,new Point2D(12,11.5),end,ACTION);
+            case CALL -> {
+                paintCurve(g,line,EDGE,1.4,true);
+                dot(g,middle,ACTION);
+            }
+            case RETURN -> {
+                paintCurve(g,line,EDGE,1.4,true);
+                returnMarker(g,middle);
+            }
+            case VALUE -> {
+                Point2D diamond = new Point2D(8,11.5), ring = new Point2D(37,11.5);
+                drawReferenceLine(g,diamond.add(4,0),ring.add(-6,0),EXPRESSION,true);
+                drawDiamond(g,diamond,5.5);
+                drawOriginRing(g,ring);
+            }
+            case CONSTRUCTOR -> creationBadge(g,middle.getX(),middle.getY());
+            case METHOD_STATE -> {
+                gear(g,11,11.5,ACTION,0);
+                pause(g,33,11.5,MUTED);
+            }
+            case REWIRE -> {
+                paintCurve(g,new Curve(start,start,new Point2D(25,11),new Point2D(33,4)),Color.web("#805500"),1.5,true);
+                Curve next = new Curve(new Point2D(4,17),new Point2D(14,17),new Point2D(30,17),new Point2D(41,17));
+                paintCurve(g,next,ACTION,1.6,false);
+                arrow(g,next,ACTION);
+            }
+            case UNREACHABLE -> {
+                g.setFill(UNREACHABLE); g.fillRoundRect(4,3,36,17,5,5);
+                g.setStroke(UNREACHABLE_OUTLINE); g.setLineWidth(1.3); g.setLineDashes(4,3);
+                g.strokeRoundRect(4,3,36,17,5,5); g.setLineDashes();
+            }
+            case CODE -> {
+                g.setFill(Color.web("#FFF4D8")); g.fillRoundRect(4,5,36,13,3,3);
+                g.setStroke(Color.web("#805500")); g.setLineWidth(2); g.strokeLine(5,5,5,18);
+                g.setStroke(MUTED); g.setLineWidth(1.4); g.strokeLine(11,11.5,34,11.5);
+            }
+        }
+    }
+
     private void card(GraphicsContext g, Node n) {
         Point2D p = positions.get(n.id());
         double x=p.getX(), y=p.getY(), h=height(n);
@@ -1154,7 +1217,7 @@ final class DiagramCanvas extends Canvas {
         g.setFill(MUTED); g.setFont(Font.font("System",13));
         g.fillText(simpleType(n.type()),x+13,y+43,W-49);
         if (building) creationBadge(g,x+W-23,y+HEADER/2);
-        else if (active) gear(g,x+W-23,y+HEADER/2,ACTION);
+        else if (active) gear(g,x+W-23,y+HEADER/2,ACTION,visualTime*2.3);
         else if (suspended) pause(g,x+W-23,y+HEADER/2,MUTED);
         else if (orphan) brokenLink(g,x+W-23,y+HEADER/2);
 
@@ -1210,7 +1273,7 @@ final class DiagramCanvas extends Canvas {
                     if (dot>0) label = simpleType(method.substring(0,dot)) + "." + label;
                 }
                 g.fillText(label,x+16,ry+20,W-50);
-                if (works) gear(g,x+W-22,ry+METHOD/2,ACTION);
+                if (works) gear(g,x+W-22,ry+METHOD/2,ACTION,visualTime*2.3);
                 else if (waits) pause(g,x+W-22,ry+METHOD/2,MUTED);
             }
         }
@@ -1241,10 +1304,9 @@ final class DiagramCanvas extends Canvas {
     private static String simpleType(String type) {
         return type.substring(Math.max(type.lastIndexOf('.'), type.lastIndexOf('$'))+1);
     }
-    private void gear(GraphicsContext g,double x,double y,Color color) {
+    private static void gear(GraphicsContext g,double x,double y,Color color,double angle) {
         g.setStroke(color); g.setLineWidth(1.7);
         g.strokeOval(x-5,y-5,10,10);
-        double angle = visualTime*2.3;
         for (int i=0;i<8;i++) {
             double a=angle+i*Math.PI/4;
             g.strokeLine(x+6*Math.cos(a),y+6*Math.sin(a),x+8.5*Math.cos(a),y+8.5*Math.sin(a));

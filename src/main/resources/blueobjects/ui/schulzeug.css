@@ -65,3 +65,19 @@
     -fx-padding: 6 8;
     -fx-font-size: 13px;
 }
+.diagram-legend {
+    -fx-background-color: #FAFAFA;
+    -fx-border-color: transparent transparent transparent #D9D9DF;
+}
+.diagram-legend > .viewport {
+    -fx-background-color: #FAFAFA;
+}
+.legend-heading {
+    -fx-font-size: 15px;
+    -fx-font-weight: 600;
+    -fx-padding: 5 0 1 0;
+}
+.legend-detail {
+    -fx-font-size: 13px;
+    -fx-text-fill: #515154;
+}
