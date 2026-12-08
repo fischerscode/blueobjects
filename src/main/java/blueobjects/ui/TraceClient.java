@@ -25,6 +25,7 @@ final class TraceClient implements AutoCloseable {
     private final String client = UUID.randomUUID().toString();
     private volatile int delay = 750;
     private volatile long ack;
+    private String gcRequest = "";
     private long seen = -1;
     private Frame latest;
     private volatile boolean closed;
@@ -37,6 +38,12 @@ final class TraceClient implements AutoCloseable {
     }
 
     void setDelay(int delay) { this.delay = delay; }
+
+    synchronized String requestGc() {
+        if (closed || sessionDir == null || !gcRequest.isEmpty()) return "";
+        gcRequest = UUID.randomUUID().toString();
+        return gcRequest;
+    }
     synchronized void acknowledge(Frame frame) {
         if (latest == frame) ack = Math.max(ack, frame.sequence());
     }
@@ -51,16 +58,18 @@ final class TraceClient implements AutoCloseable {
                 seen = -1;
                 latest = null;
                 ack = 0;
+                gcRequest = "";
                 Platform.runLater(() -> { if (!closed) listener.connected(); });
             }
             Wire.writeControl(next.resolve("control"),
-                new Wire.Control(client, ack, System.currentTimeMillis(), delay));
+                new Wire.Control(client, ack, System.currentTimeMillis(), delay, gcRequest));
             Frame frame;
             try { frame = Wire.readFrame(next.resolve("frame")); }
             catch (IOException e) { return; } // The agent is producing its first frame.
             if (frame.sequence() <= seen) return;
             seen = frame.sequence();
             latest = frame;
+            if (frame.gcCompleted().equals(gcRequest)) gcRequest = "";
             Platform.runLater(() -> {
                 if (!closed && next.equals(sessionDir)) listener.frame(frame);
             });
@@ -69,6 +78,7 @@ final class TraceClient implements AutoCloseable {
                 release();
                 sessionDir = null;
                 latest = null;
+                gcRequest = "";
                 Platform.runLater(() -> { if (!closed) listener.disconnected(); });
             }
         }

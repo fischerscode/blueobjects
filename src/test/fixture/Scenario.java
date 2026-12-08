@@ -43,6 +43,7 @@ public class Scenario {
         Counter replacement = new Counter(30);
         a.rewire(replacement);
         a.rewire(null);
+        replacement.increase(); // An active receiver remains visibly rooted.
         a.rewire(b);
         int result = a.forward();
         if (result != 22) throw new AssertionError("Program changed: " + result);
@@ -57,13 +58,9 @@ public class Scenario {
         ExecServer.removeObject("scope", "meinZaehler");
         ExecServer.addObject("scope", "umbenannt", a);
         ExecServer.removeObject("scope", "voruebergehend");
-        for (int i = 0; i < 100 && collectible.get() != null; i++) {
-            System.gc();
-            Thread.sleep(20);
-        }
-        if (collectible.get() != null) throw new AssertionError("Collected object was retained");
         Files.writeString(Path.of("done3"), "done");
         waitFor("quit");
+        if (collectible.get() != null) throw new AssertionError("Manual GC did not collect the released object");
     }
 
     private static WeakReference<Counter> createCollectible() {

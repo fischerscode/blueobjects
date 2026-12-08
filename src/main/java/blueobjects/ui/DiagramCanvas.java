@@ -7,6 +7,8 @@ import javafx.scene.Cursor;
 import javafx.scene.canvas.Canvas;
 import javafx.scene.canvas.GraphicsContext;
 import javafx.scene.input.MouseButton;
+import javafx.scene.control.Tooltip;
+import javafx.util.Duration;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
@@ -17,11 +19,17 @@ final class DiagramCanvas extends Canvas {
     private static final Color INK = Color.web("#1D1D1F"), MUTED = Color.web("#6E6E73"),
         ACTIVE = Color.web("#007AFF"), ACTION = Color.web("#0066D6"), RETURN = Color.web("#237344"),
         EDGE = Color.web("#7D7D85"), BORDER = Color.web("#D9D9DF"),
-        SURFACE = Color.web("#F5F5F7"), SELECTION = Color.web("#DCEEFF");
+        SURFACE = Color.web("#F5F5F7"), SELECTION = Color.web("#DCEEFF"),
+        UNREACHABLE = Color.web("#EDEDF0"), UNREACHABLE_OUTLINE = Color.web("#85858B");
     private final Map<Long, Point2D> positions = new LinkedHashMap<>();
     private Map<Long, Node> nodes = new LinkedHashMap<>();
     private Frame frame;
     private Curve previousWire;
+    private Set<Long> previouslyReachable = Set.of();
+    private final Tooltip unreachableHint = new Tooltip(
+        "Ohne sichtbare Wurzel (Objektbank/aktive Methoden). Andere Referenzen können das Objekt noch halten.");
+    private boolean hintInstalled;
+    private long hoveredId;
     private boolean showMethods = true;
     private double progress = 1, viewportWidth = 800, viewportHeight = 500;
     private long dragging;
@@ -30,7 +38,16 @@ final class DiagramCanvas extends Canvas {
     DiagramCanvas() {
         super(800, 500);
         setAccessibleText("Live-Objektdiagramm");
-        setOnMouseMoved(e -> setCursor(headerAt(e.getX(), e.getY()) == 0 ? Cursor.DEFAULT : Cursor.OPEN_HAND));
+        unreachableHint.setShowDelay(Duration.millis(400));
+        unreachableHint.setWrapText(true);
+        unreachableHint.setMaxWidth(300);
+        setOnMouseMoved(e -> {
+            hoveredId = headerAt(e.getX(), e.getY());
+            Node hovered = nodes.get(hoveredId);
+            setCursor(hovered == null ? Cursor.DEFAULT : Cursor.OPEN_HAND);
+            setUnreachableHint(hovered != null && !visiblyReachable(hovered));
+        });
+        setOnMouseExited(e -> { hoveredId = 0; setUnreachableHint(false); });
         setOnMousePressed(e -> {
             if (e.getButton() != MouseButton.PRIMARY) return;
             dragging = headerAt(e.getX(), e.getY());
@@ -49,6 +66,26 @@ final class DiagramCanvas extends Canvas {
         setOnMouseReleased(e -> { dragging = 0; setCursor(Cursor.DEFAULT); });
     }
 
+    private void setUnreachableHint(boolean show) {
+        if (show == hintInstalled) return;
+        hintInstalled = show;
+        if (show) Tooltip.install(this, unreachableHint);
+        else {
+            unreachableHint.hide();
+            Tooltip.uninstall(this, unreachableHint);
+        }
+    }
+
+    private boolean visiblyReachable(Node node) {
+        // Keep an old target alive visually until its old cable has retracted.
+        if (!node.visiblyReachable() && isRewiring() && frame.previousTarget() != 0
+            && previouslyReachable.contains(node.id())) {
+            double detachEnd = frame.to() == 0 ? 1 : .47;
+            if (progress < detachEnd) return true;
+        }
+        return node.visiblyReachable();
+    }
+
     private long headerAt(double x, double y) {
         for (Node n : nodes.values()) {
             Point2D p = positions.get(n.id());
@@ -61,7 +98,8 @@ final class DiagramCanvas extends Canvas {
         viewportWidth = w; viewportHeight = h; extent(); draw();
     }
     void reset() {
-        frame = null; previousWire = null; positions.clear(); nodes.clear(); dragging = 0; extent(); draw();
+        frame = null; previousWire = null; previouslyReachable = Set.of();
+        hoveredId = 0; setUnreachableHint(false); positions.clear(); nodes.clear(); dragging = 0; extent(); draw();
     }
     void setShowMethods(boolean show) {
         showMethods = show;
@@ -70,6 +108,9 @@ final class DiagramCanvas extends Canvas {
     }
     void setFrame(Frame f, double p) {
         previousWire = null;
+        previouslyReachable = f.kind() == Kind.REWIRE
+            ? new HashSet<>(nodes.values().stream().filter(Node::visiblyReachable).map(Node::id).toList())
+            : Set.of();
         if (f.kind() == Kind.REWIRE && f.previousTarget() != 0) {
             Node oldSource = nodes.get(f.from()), oldTarget = nodes.get(f.previousTarget());
             int row = fieldRow(oldSource, f.field());
@@ -83,13 +124,20 @@ final class DiagramCanvas extends Canvas {
         if (!nodes.containsKey(dragging)) dragging = 0;
         for (Node node : graphOrder()) positions.computeIfAbsent(node.id(), id -> allocate(node));
         setAccessibleText("Objektdiagramm: " + String.join(", ", nodes.values().stream()
-            .map(n -> n.name() + " : " + simpleType(n.type())).toList()));
+            .map(n -> n.name() + " : " + simpleType(n.type())
+                + (n.visiblyReachable() ? "" : " (ohne sichtbare Wurzel)")).toList()));
+        updateHoverHint();
         extent(); draw();
     }
-    void setProgress(double value) { progress = value; draw(); }
+    void setProgress(double value) { progress = value; updateHoverHint(); draw(); }
+
+    private void updateHoverHint() {
+        Node hovered = nodes.get(hoveredId);
+        setUnreachableHint(hovered != null && !visiblyReachable(hovered));
+    }
 
     void arrange() {
-        positions.clear();
+        hoveredId = 0; setUnreachableHint(false); positions.clear();
         for (Node node : graphOrder()) positions.put(node.id(), allocate(node));
         extent(); draw();
     }
@@ -316,8 +364,10 @@ final class DiagramCanvas extends Canvas {
                     && node.fields().get(i).key().equals(frame.field())) continue;
                 Curve curve = reference(node, i, target);
                 boolean highlighted = actual != null && actual.equals(curve);
-                paintCurve(g, curve, highlighted ? eventColor() : EDGE, highlighted ? 3 : 1.8, false);
-                arrow(g, curve, highlighted ? eventColor() : EDGE);
+                boolean orphan = !visiblyReachable(node);
+                Color wireColor = highlighted ? eventColor() : orphan ? UNREACHABLE_OUTLINE : EDGE;
+                paintCurve(g, curve, wireColor, highlighted ? 3 : 1.8, orphan && !highlighted);
+                arrow(g, curve, wireColor);
             }
         }
         Curve moving = actual;
@@ -395,18 +445,23 @@ final class DiagramCanvas extends Canvas {
             if (running.remove(target)) waiting.add(target);
         }
         boolean active=!running.isEmpty(), suspended=!waiting.isEmpty() && !active;
-        g.setFill(Color.WHITE); g.fillRoundRect(x,y,W,h,12,12);
-        g.setFill(active ? SELECTION : SURFACE);
+        boolean orphan=!visiblyReachable(n);
+        g.setFill(orphan ? SURFACE : Color.WHITE); g.fillRoundRect(x,y,W,h,12,12);
+        g.setFill(active ? SELECTION : orphan ? UNREACHABLE : SURFACE);
         g.fillRoundRect(x,y,W,HEADER,12,12); g.fillRect(x,y+HEADER-10,W,10);
-        g.setStroke(active ? ACTIVE : BORDER); g.setLineWidth(active ? 2.5 : 1);
+        g.setStroke(active ? ACTIVE : orphan ? UNREACHABLE_OUTLINE : BORDER);
+        g.setLineWidth(active ? 2.5 : orphan ? 1.7 : 1);
+        if (orphan && !active) g.setLineDashes(6,4);
         g.strokeRoundRect(x,y,W,h,12,12);
+        g.setLineDashes();
         g.setStroke(BORDER); g.setLineWidth(1); g.strokeLine(x+1,y+HEADER,x+W-1,y+HEADER);
-        g.setFill(INK); g.setFont(Font.font("System",FontWeight.SEMI_BOLD,17));
+        g.setFill(orphan ? MUTED : INK); g.setFont(Font.font("System",FontWeight.SEMI_BOLD,17));
         g.fillText(n.name(),x+13,y+23,W-54);
         g.setFill(MUTED); g.setFont(Font.font("System",13));
         g.fillText(simpleType(n.type()),x+13,y+43,W-49);
         if (active) gear(g,x+W-23,y+HEADER/2,ACTION);
         else if (suspended) pause(g,x+W-23,y+HEADER/2,MUTED);
+        else if (orphan) brokenLink(g,x+W-23,y+HEADER/2);
 
         for (int i=0; i<n.fields().size(); i++) {
             Field f=n.fields().get(i); double rowY=y+HEADER+i*FIELD;
@@ -417,7 +472,7 @@ final class DiagramCanvas extends Canvas {
                 g.strokeRoundRect(x+7,rowY+1,W-14,FIELD-2,7,7);
             }
             if (i>0) { g.setStroke(BORDER); g.setLineWidth(.6); g.strokeLine(x+13,rowY,x+W-13,rowY); }
-            g.setFont(Font.font("System",14)); g.setFill(INK);
+            g.setFont(Font.font("System",14)); g.setFill(orphan ? MUTED : INK);
             g.fillText(f.name(),x+13,rowY+19,W*.48);
             Node target = nodes.get(f.target());
             if (target != null) {
@@ -444,14 +499,14 @@ final class DiagramCanvas extends Canvas {
                 String method = methods.get(i);
                 double ry = start+i*METHOD;
                 boolean works = running.contains(method), waits = waiting.contains(method);
-                g.setFill(works ? SELECTION : waits ? SURFACE : Color.web("#FAFAFA"));
+                g.setFill(works ? SELECTION : orphan || waits ? UNREACHABLE : Color.web("#FAFAFA"));
                 g.fillRoundRect(x+8,ry+1,W-16,METHOD-3,7,7);
                 if (works) {
                     g.setStroke(ACTIVE); g.setLineWidth(1.5);
                     g.strokeRoundRect(x+8,ry+1,W-16,METHOD-3,7,7);
                 }
                 g.setFont(Font.font("System",works ? FontWeight.SEMI_BOLD : FontWeight.NORMAL,14));
-                g.setFill(works ? ACTION : INK);
+                g.setFill(works ? ACTION : orphan ? MUTED : INK);
                 String shortLabel = MethodNames.display(method);
                 String label = shortLabel;
                 long same = methods.stream().filter(m -> MethodNames.display(m).equals(shortLabel)).count();
@@ -464,6 +519,16 @@ final class DiagramCanvas extends Canvas {
                 else if (waits) pause(g,x+W-22,ry+METHOD/2,MUTED);
             }
         }
+    }
+
+    private static void brokenLink(GraphicsContext g, double x, double y) {
+        g.save();
+        g.translate(x,y); g.rotate(-40);
+        g.setStroke(MUTED); g.setLineWidth(1.6);
+        g.strokeRoundRect(-10,-3.5,7,7,5,5);
+        g.strokeRoundRect(3,-3.5,7,7,5,5);
+        g.strokeLine(-1,-8,1,-5); g.strokeLine(-1,5,1,8);
+        g.restore();
     }
 
     private static String simpleType(String type) {

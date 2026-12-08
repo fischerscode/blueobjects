@@ -15,15 +15,17 @@ public final class Wire {
     public static final int MIN_DELAY = 100;
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
-    public static final int VERSION = 3;
+    public static final int VERSION = 4;
 
     public record Field(String key, String name, String value, long target) {}
-    public record Node(long id, String name, String type, List<Field> fields, List<String> methods) {}
+    public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
+                       boolean visiblyReachable) {}
     public record Activity(long thread, long object, String method, boolean running) {}
     public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE }
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
-                        long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities) {}
-    public record Control(String client, long acknowledged, long heartbeat, int delay) {
+                        long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
+                        String gcCompleted) {}
+    public record Control(String client, long acknowledged, long heartbeat, int delay, String gcRequest) {
         public boolean live() {
             long age = System.currentTimeMillis() - heartbeat;
             return age >= -1000 && age < LEASE_MS;
@@ -71,14 +73,14 @@ public final class Wire {
     public static void writeControl(Path path, Control control) throws IOException {
         write(path, out -> {
             out.writeInt(VERSION); out.writeUTF(control.client); out.writeLong(control.acknowledged);
-            out.writeLong(control.heartbeat); out.writeInt(control.delay);
+            out.writeLong(control.heartbeat); out.writeInt(control.delay); out.writeUTF(control.gcRequest);
         });
     }
 
     public static Control readControl(Path path) throws IOException {
         try (var in = input(path)) {
             version(in);
-            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt());
+            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt(), in.readUTF());
             if (control.delay < 0 || control.delay > MAX_DELAY) throw new IOException("Invalid delay");
             return control;
         }
@@ -90,7 +92,7 @@ public final class Wire {
             out.writeLong(f.from); out.writeLong(f.to); out.writeUTF(f.method); out.writeUTF(f.caller); out.writeLong(f.previousTarget); out.writeUTF(f.field); out.writeInt(f.duration);
             out.writeInt(f.nodes.size());
             for (Node node : f.nodes) {
-                out.writeLong(node.id); out.writeUTF(node.name); out.writeUTF(node.type); out.writeInt(node.fields.size());
+                out.writeLong(node.id); out.writeUTF(node.name); out.writeUTF(node.type); out.writeBoolean(node.visiblyReachable); out.writeInt(node.fields.size());
                 for (Field field : node.fields) {
                     out.writeUTF(field.key); out.writeUTF(field.name); out.writeUTF(field.value); out.writeLong(field.target);
                 }
@@ -102,6 +104,7 @@ public final class Wire {
                 out.writeLong(activity.thread); out.writeLong(activity.object);
                 out.writeUTF(activity.method); out.writeBoolean(activity.running);
             }
+            out.writeUTF(f.gcCompleted);
         });
     }
 
@@ -118,20 +121,21 @@ public final class Wire {
             List<Node> nodes = new ArrayList<>();
             for (int n = count(in, MAX_OBJECTS); n > 0; n--) {
                 long id = in.readLong(); String name = in.readUTF(), type = in.readUTF();
+                boolean visiblyReachable = in.readBoolean();
                 List<Field> fields = new ArrayList<>();
                 for (int m = count(in, MAX_FIELDS); m > 0; m--) {
                     fields.add(new Field(in.readUTF(), in.readUTF(), in.readUTF(), in.readLong()));
                 }
                 List<String> methods = new ArrayList<>();
                 for (int m = count(in, MAX_METHODS); m > 0; m--) methods.add(in.readUTF());
-                nodes.add(new Node(id, name, type, List.copyOf(fields), List.copyOf(methods)));
+                nodes.add(new Node(id, name, type, List.copyOf(fields), List.copyOf(methods), visiblyReachable));
             }
             List<Activity> activities = new ArrayList<>();
             for (int n = count(in, 1000); n > 0; n--) {
                 activities.add(new Activity(in.readLong(), in.readLong(), in.readUTF(), in.readBoolean()));
             }
             return new Frame(seq, Kind.values()[kind], from, to, method, caller, previousTarget, field, duration,
-                List.copyOf(nodes), List.copyOf(activities));
+                List.copyOf(nodes), List.copyOf(activities), in.readUTF());
         }
     }
 

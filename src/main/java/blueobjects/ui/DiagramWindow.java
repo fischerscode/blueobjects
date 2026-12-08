@@ -23,6 +23,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String EYE = "M2 11 Q11 1 20 11 Q11 21 2 11 Z M14 11 A3 3 0 1 1 8 11 A3 3 0 1 1 14 11";
     private static final String EYE_OFF = "M3 3 L19 19 M5 7 Q12 3 20 11 Q18 14 15 16 M3 8 L2 11 Q7 18 12 17";
     private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
+    private static final String TRASH = "M3 6 H19 M8 6 V3 H14 V6 M5 6 L6 20 H16 L17 6 M9 9 V16 M13 9 V16";
     private static final String GAUGE = "M3 17 A8 8 0 1 1 19 17 M11 12 L16 7 M11 12 A1.5 1.5 0 1 1 8 12 A1.5 1.5 0 1 1 11 12";
     private static final String LINK = "M10 7 L12 5 Q15 2 18 5 L19 6 Q22 9 19 12 L16 15 M12 15 L10 17 Q7 20 4 17 L3 16 Q0 13 3 10 L6 7 M7 15 L15 7";
     private static final String UNLINK = "M5 17 L3 15 Q0 12 4 8 L7 5 M15 17 L18 14 Q21 11 18 8 L16 6 M3 3 L19 19";
@@ -31,6 +32,8 @@ final class DiagramWindow implements TraceClient.Listener {
     private final Label speedText = new Label("1×");
     private final DiagramCanvas diagram = new DiagramCanvas();
     private final Slider speed = new Slider(0, 5, 2);
+    private final Button gc = new Button("GC", icon(TRASH));
+    private String pendingGc = "";
     private final TraceClient client;
     private Frame animation;
     private long started;
@@ -52,7 +55,7 @@ final class DiagramWindow implements TraceClient.Listener {
         stage.setAlwaysOnTop(false);
         stage.setWidth(1100);
         stage.setHeight(720);
-        stage.setMinWidth(530);
+        stage.setMinWidth(575);
         stage.setMinHeight(320);
 
         speed.setMajorTickUnit(1);
@@ -65,7 +68,8 @@ final class DiagramWindow implements TraceClient.Listener {
         speed.setPrefWidth(160);
         tooltip(speed, "Ausführungsgeschwindigkeit");
         speedText.setStyle("-fx-font-weight: 500; -fx-text-fill: #1D1D1F;");
-        speedText.setMinWidth(100);
+        speedText.setMinWidth(65);
+        speedText.setPrefWidth(100);
 
         ToggleButton methods = new ToggleButton("Methoden", icon(EYE));
         methods.getStyleClass().add("tool-button");
@@ -81,6 +85,9 @@ final class DiagramWindow implements TraceClient.Listener {
         arrange.getStyleClass().add("tool-button");
         arrange.setOnAction(e -> diagram.arrange());
         tooltip(arrange, "Objekte automatisch anordnen");
+        gc.getStyleClass().add("tool-button");
+        gc.setDisable(true);
+        tooltip(gc, "Garbage Collection anstoßen – nicht mehr erreichbare Objekte können freigegeben werden");
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
@@ -90,7 +97,7 @@ final class DiagramWindow implements TraceClient.Listener {
         separator.setPrefHeight(24);
         separator.setMaxHeight(24);
         separator.setStyle("-fx-background-color: #D9D9DF;");
-        HBox header = new HBox(8, methods, arrange, separator, icon(GAUGE), speed, speedText, spacer, status);
+        HBox header = new HBox(8, methods, arrange, gc, separator, icon(GAUGE), speed, speedText, spacer, status);
         header.getStyleClass().add("toolbar");
         header.setAlignment(Pos.CENTER_LEFT);
         header.setPadding(new Insets(4, 12, 4, 12));
@@ -109,6 +116,18 @@ final class DiagramWindow implements TraceClient.Listener {
         stage.setScene(scene);
 
         client = new TraceClient(project, this);
+        gc.setOnAction(e -> {
+            String request = client.requestGc();
+            if (!request.isEmpty()) {
+                pendingGc = request;
+                ProgressIndicator busy = new ProgressIndicator();
+                busy.setPrefSize(20,20);
+                busy.setMaxSize(20,20);
+                busy.setMouseTransparent(true);
+                gc.setGraphic(busy);
+                gc.setDisable(true);
+            }
+        });
         speed.valueProperty().addListener((obs, a, b) -> {
             int index = Math.max(0, Math.min(5, (int) Math.round(b.doubleValue())));
             speedText.setText(SPEEDS[index]);
@@ -176,19 +195,28 @@ final class DiagramWindow implements TraceClient.Listener {
     boolean isShowing() { return stage.isShowing(); }
     void close() { stage.close(); }
 
+    private void resetGc(boolean connected) {
+        pendingGc = "";
+        gc.setGraphic(icon(TRASH));
+        gc.setDisable(!connected);
+    }
+
     @Override public void connected() {
+        resetGc(true);
         animation = null;
         diagram.reset();
         connection(true, "Mit der Projekt-VM verbunden");
     }
 
     @Override public void disconnected() {
+        resetGc(false);
         animation = null;
         diagram.reset();
         connection(false, "Projekt-VM nicht erreichbar. Java-VM in BlueJ zurücksetzen.");
     }
 
     @Override public void frame(Frame frame) {
+        if (!pendingGc.isEmpty() && frame.gcCompleted().equals(pendingGc)) resetGc(true);
         if (frame.kind() == Kind.SNAPSHOT) {
             if (animation != null) finishAnimation();
             diagram.setFrame(frame, 1);

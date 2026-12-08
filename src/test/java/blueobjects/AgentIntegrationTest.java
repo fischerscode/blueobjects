@@ -27,6 +27,7 @@ public class AgentIntegrationTest {
             Node a = initial.nodes().stream().filter(n -> n.name().equals("meinZaehler")).findFirst().orElseThrow();
             Node b = initial.nodes().stream().filter(n -> n.type().equals("Scenario$Child")).findFirst().orElseThrow();
             check(a.id() != b.id(), "IDs must use identity, not equals()");
+            check(a.visiblyReachable() && b.visiblyReachable(), "Bench root and its descendant should be reachable");
             check(b.name().equals("child1"), "Code-created objects should be named by class");
             check(a.methods().stream().anyMatch(m -> m.endsWith(".forward()")), "Inactive methods should be listed");
             check(a.fields().stream().anyMatch(f -> f.name().equals("label") && f.target()==0
@@ -50,12 +51,13 @@ public class AgentIntegrationTest {
             seq = first.sequence();
             control(session, seq, 180);
             boolean transfer = false, back = false, exceptionExit = false, implicitExit = false;
-            List<Frame> rewires = new ArrayList<>();
+            List<Frame> rewires = new ArrayList<>(), entries = new ArrayList<>();
             if (first.kind() == Kind.REWIRE) rewires.add(first);
             long deadline = System.nanoTime() + 10_000_000_000L;
             while (!Files.exists(project.resolve("done")) && System.nanoTime() < deadline) {
                 Frame f = await(session, seq);
                 if (f.kind() == Kind.REWIRE && f.from() == a.id()) rewires.add(f);
+                if (f.kind() == Kind.ENTER) entries.add(f);
                 if (f.kind() == Kind.ENTER && f.from() == a.id() && f.to() == b.id()) {
                     transfer = true;
                     check(f.caller().endsWith(".forward()"), "Caller method must be identified");
@@ -73,6 +75,12 @@ public class AgentIntegrationTest {
                 && rewires.get(2).previousTarget()==0 && rewires.get(2).to()==b.id(),
                 "Reference changes must contain both old and new real object identities");
             check(rewires.stream().allMatch(f -> f.field().endsWith(".next")), "Reference field identity");
+            check(!node(rewires.get(0), b.id()).visiblyReachable(), "Detached object should be grey even while a local variable retains it");
+            check(node(rewires.get(0), replacement).visiblyReachable(), "New target should become reachable");
+            check(!node(rewires.get(1), replacement).visiblyReachable(), "Removing the link should gray the replacement");
+            check(node(rewires.get(2), b.id()).visiblyReachable(), "Restored path should remove the grey state");
+            check(entries.stream().anyMatch(f -> f.to()==replacement && f.method().endsWith(".increase()")
+                && node(f,replacement).visiblyReachable()), "An active receiver must be rooted");
 
             check(Files.exists(project.resolve("done")), "Scenario did not complete");
             Frame after = await(session, seq);
@@ -95,18 +103,28 @@ public class AgentIntegrationTest {
             check(fast.kind() == Kind.SNAPSHOT, "Original speed should only produce snapshots");
             Files.createFile(project.resolve("go3"));
             waitFile(project.resolve("done3"), 300);
-            Frame gc = await(session, fast.sequence());
-            for (int attempt=0; attempt<30 && (gc.nodes().stream().anyMatch(n -> n.id()==collectible)
-                || gc.nodes().stream().noneMatch(n -> n.id()==a.id() && n.name().equals("umbenannt"))); attempt++) {
-                control(session,gc.sequence(),0);
+            Frame released = await(session, fast.sequence());
+            for (int attempt=0; attempt<30 && released.nodes().stream().noneMatch(n -> n.id()==a.id() && n.name().equals("umbenannt")); attempt++) {
+                control(session,released.sequence(),0);
+                released=await(session,released.sequence());
+            }
+            check(released.nodes().stream().anyMatch(n -> n.id()==a.id() && n.name().equals("umbenannt")), "Bench name should update");
+            String gcToken = UUID.randomUUID().toString();
+            control(session, released.sequence(), 0, gcToken);
+            Frame gc = await(session, released.sequence());
+            for (int attempt=0; attempt<30 && (!gc.gcCompleted().equals(gcToken)
+                || gc.nodes().stream().anyMatch(n -> n.id()==collectible)); attempt++) {
+                control(session,gc.sequence(),0,gcToken);
                 gc=await(session,gc.sequence());
             }
+            check(gc.gcCompleted().equals(gcToken), "Project VM should acknowledge the manual GC request");
             check(gc.nodes().stream().noneMatch(n -> n.id()==collectible), "Collected object must disappear");
-            check(gc.nodes().stream().anyMatch(n -> n.id()==a.id() && n.name().equals("umbenannt")), "Bench name should update"); // No acknowledgement: must execute anyway.
+            check(node(gc,a.id()).visiblyReachable() && node(gc,b.id()).visiblyReachable(),
+                "Manual GC must keep objects rooted on the object bench");
             Files.deleteIfExists(session.resolve("control"));
             Files.createFile(project.resolve("quit"));
             check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "VM failed to stop");
-            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, release on close, original speed, bench names, generated names, method inventory, String values, rewires, garbage collection");
+            System.out.println("PASS: identity, initial object graph, pacing, call/return, exception unwind, field updates, release on close, original speed, bench names, generated names, method inventory, String values, rewires, visible reachability, manual garbage collection");
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
@@ -114,8 +132,14 @@ public class AgentIntegrationTest {
             }
         }
     }
+    private static Node node(Frame f, long id) {
+        return f.nodes().stream().filter(n -> n.id()==id).findFirst().orElseThrow();
+    }
     private static void control(Path dir, long sequence, int delay) throws Exception {
-        Wire.writeControl(dir.resolve("control"), new Control("test", sequence, System.currentTimeMillis(), delay));
+        control(dir, sequence, delay, "");
+    }
+    private static void control(Path dir, long sequence, int delay, String gcRequest) throws Exception {
+        Wire.writeControl(dir.resolve("control"), new Control("test", sequence, System.currentTimeMillis(), delay, gcRequest));
     }
     private static Frame await(Path dir, long sequence) throws Exception {
         for (int i = 0; i < 500; i++) {

@@ -49,6 +49,7 @@ public final class RuntimeTrace {
     private long lastSnapshot;
     private volatile Control lease;
     private boolean published;
+    private String completedGc = "";
     private record Call(long object, String method) {}
     private record BenchKey(String scope, String name) {}
     private static final class Tracked {
@@ -197,7 +198,7 @@ public final class RuntimeTrace {
         long seq = ++sequence;
         try {
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
-                control.delay(), snapshot(), activities()));
+                control.delay(), snapshot(kind == Kind.EXIT || kind == Kind.REWIRE ? from : 0), activities(), completedGc));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
@@ -228,6 +229,13 @@ public final class RuntimeTrace {
                 lease = control();
                 if (!lock.tryLock()) continue;
                 try {
+                    // Execute each explicit request once, outside any snapshot's temporary
+                    // strong references and after an outstanding animation is acknowledged.
+                    if (lease != null && !lease.gcRequest().isEmpty() && !completedGc.equals(lease.gcRequest())) {
+                        System.gc(); // A request to this project JVM, not a guarantee of collection.
+                        completedGc = lease.gcRequest();
+                        lastSnapshot = 0;
+                    }
                     reap();
                     if (lease == null) {
                         if (published) {
@@ -239,7 +247,7 @@ public final class RuntimeTrace {
                     long now = System.nanoTime();
                     if (now - lastSnapshot < 100_000_000L) continue;
                     Wire.writeFrame(dir.resolve("frame"), new Frame(++sequence, Kind.SNAPSHOT, 0, 0,
-                        "", "", 0, "", 0, snapshot(), activities()));
+                        "", "", 0, "", 0, snapshot(0), activities(), completedGc));
                     published = true;
                     lastSnapshot = now;
                 } finally { lock.unlock(); }
@@ -296,7 +304,7 @@ public final class RuntimeTrace {
         live.add(candidate);
     }
 
-    private List<Node> snapshot() {
+    private List<Node> snapshot(long eventReceiver) {
         reap();
         var benchNames = new IdentityHashMap<Object, SortedSet<String>>();
         Set<String> reserved = new HashSet<>();
@@ -314,6 +322,7 @@ public final class RuntimeTrace {
         // Prioritize bench roots and receivers of running methods when capped.
         for (Object value : benchNames.keySet()) addLive(live, value);
         Set<Long> active = new HashSet<>();
+        if (eventReceiver != 0) active.add(eventReceiver);
         for (var stack : stacks.values()) for (Call call : stack) active.add(call.object);
         for (var entry : objects.entrySet()) {
             if (active.contains(entry.getValue().id)) addLive(live, entry.getKey().get());
@@ -355,9 +364,11 @@ public final class RuntimeTrace {
                 }
             }
             nodes.add(new Node(id(object), name(object, benchNames, reserved),
-                object.getClass().getName(), List.copyOf(fields), instanceMethods.get(object.getClass())));
+                object.getClass().getName(), List.copyOf(fields), instanceMethods.get(object.getClass()), false));
         }
-        return nodes;
+        Set<Long> roots = new HashSet<>(active);
+        for (Object benchObject : benchNames.keySet()) roots.add(id(benchObject));
+        return VisibleReachability.mark(nodes, roots);
     }
     private static String shorten(String s) {
         s = s.replace("\n", "\\n").replace("\r", "\\r");
