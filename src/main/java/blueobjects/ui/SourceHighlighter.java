@@ -15,6 +15,8 @@ import javafx.stage.Window;
 
 /** Displays BlueJ's native step mark for the selected diagram event. */
 final class SourceHighlighter {
+    enum Focus { KEEP, FOLLOW, REVEAL }
+
     private final BProject project;
     private final EventHandler<KeyEvent> stepKey;
     private FlowEditor markedEditor;
@@ -32,20 +34,24 @@ final class SourceHighlighter {
         };
     }
 
-    void show(SourcePosition source) {
+    void show(SourcePosition source, Focus focus) {
         try {
-            JavaEditor javaEditor = editorAt(source);
+            JavaEditor javaEditor = editorAt(source,focus != Focus.KEEP);
             if (javaEditor == null || !(EditorBridge.getJavaEditor(javaEditor) instanceof FlowEditor editor)) {
                 clearMark();
                 return;
             }
             int line = source.line() - 1;
-            if (markedEditor == editor && markedLine == line && editor.getStepLine() == line && editor.isOpen()) return;
-            boolean switchEditor = markedEditor != editor || !editor.isOpen();
-            clearMark();
-            if (editor.getStepLine() != -1) return; // A BlueJ debugger session owns this mark.
-            if (switchEditor) javaEditor.setVisible(true);
+            boolean alreadyMarked = markedEditor == editor && markedLine == line && editor.getStepLine() == line;
+            boolean bringToFront = focus == Focus.REVEAL || (focus == Focus.FOLLOW
+                && (markedEditor != editor || !editor.isOpen()));
+            if (!alreadyMarked) {
+                clearMark();
+                if (editor.getStepLine() != -1) return; // A BlueJ debugger session owns this mark.
+            }
+            if (bringToFront) javaEditor.setVisible(true);
             followKeys(editor.getWindow());
+            if (alreadyMarked) return;
             editor.setStepMark(source.line(),null,false,null);
             markedEditor = editor;
             markedLine = line;
@@ -54,7 +60,7 @@ final class SourceHighlighter {
         }
     }
 
-    private JavaEditor editorAt(SourcePosition source) throws ExtensionException {
+    private JavaEditor editorAt(SourcePosition source, boolean openIfNeeded) throws ExtensionException {
         if (source == null || source.line() < 1 || !source.file().endsWith(".java")
                 || source.file().contains("/") || source.file().contains("\\")) return null;
         int split = source.owner().lastIndexOf('.');
@@ -63,8 +69,9 @@ final class SourceHighlighter {
         String fileClass = source.file().substring(0,source.file().length()-5);
         BClass sourceClass = pkg.getBClass(fileClass);
         if (sourceClass == null || !sourceClass.isCompiled()) return null;
-        JavaEditor editor = sourceClass.getJavaEditor();
-        return editor != null && source.line() <= editor.getLineCount() ? editor : null;
+        JavaEditor editor = openIfNeeded ? sourceClass.getJavaEditor() : sourceClass.getJavaEditorIfOpen();
+        return editor != null && (openIfNeeded || editor.isVisible()) && source.line() <= editor.getLineCount()
+            ? editor : null;
     }
 
     void clearMark() {

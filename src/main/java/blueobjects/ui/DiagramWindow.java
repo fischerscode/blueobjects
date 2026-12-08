@@ -5,6 +5,7 @@ import blueobjects.protocol.Wire.Frame;
 import blueobjects.protocol.Wire.Kind;
 import javafx.animation.AnimationTimer;
 import javafx.animation.PauseTransition;
+import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.*;
@@ -31,6 +32,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String PAUSE = "M8 4 V18 M15 4 V18";
     private static final String PLAY = "M7 4 L18 11 L7 18 Z";
     private static final String STEP = "M5 5 L14 11 L5 17 Z M17 5 V17";
+    private static final String CODE = "M7 6 L2 11 L7 16 M15 6 L20 11 L15 16 M12 5 L10 17";
     private static final String INFO = "M20 11 A9 9 0 1 1 2 11 A9 9 0 1 1 20 11 M11 10 V16 M11 6 V7";
     private static final String FOLLOW = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M11 7 A4 4 0 1 1 11 15 A4 4 0 1 1 11 7";
     private static final String FIT = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M7 8 H15 V14 H7 Z";
@@ -51,6 +53,8 @@ final class DiagramWindow implements TraceClient.Listener {
     private final SourceHighlighter sourceHighlighter;
     private final ToggleButton pause = new ToggleButton("", icon(PAUSE));
     private final Button step = new Button("", icon(STEP));
+    private final MenuItem revealSource = new MenuItem("Aktuelle Codezeile zeigen");
+    private final CheckMenuItem followSource = new CheckMenuItem("Editor automatisch nachführen");
     private final Button fit = new Button("100 %", icon(FIT));
     private Frame animation;
     private double animationProgress = 1;
@@ -143,6 +147,14 @@ final class DiagramWindow implements TraceClient.Listener {
         step.setDisable(true);
         tooltip(step,"Nächsten Schritt zeigen (F8)");
         step.setOnAction(event -> advanceOneStep());
+        MenuButton code = new MenuButton("Code",icon(CODE),revealSource,followSource);
+        code.getStyleClass().add("tool-button");
+        tooltip(code,"Codezeile im BlueJ-Editor");
+        revealSource.setDisable(true);
+        revealSource.setOnAction(event -> revealPausedSource());
+        followSource.selectedProperty().addListener((obs,before,selected) -> {
+            if (selected) revealPausedSource();
+        });
         Button zoomOut = zoomButton(MINUS,"Verkleinern",1/1.2);
         Button zoomIn = zoomButton(PLUS,"Vergrößern",1.2);
         fit.getStyleClass().add("tool-button");
@@ -161,6 +173,7 @@ final class DiagramWindow implements TraceClient.Listener {
 
         HBox playback = group(pause,step,icon(GAUGE),speed,speedText);
         HBox overlays = group(methods,values,follow);
+        if (sourceHighlighter != null) overlays.getChildren().add(code);
         HBox navigation = group(zoomOut,fit,zoomIn);
         HBox tools = group(arrange,gc,legendButton,status);
         FlowPane header = new FlowPane(10,5,playback,overlays,navigation,tools);
@@ -198,7 +211,7 @@ final class DiagramWindow implements TraceClient.Listener {
             pause.getTooltip().setText(action);
             if (paused) {
                 diagram.stopFollowingMotion();
-                if (sourceHighlighter != null && animation != null) sourceHighlighter.show(animation.source());
+                markPausedSource();
             }
             else {
                 if (sourceHighlighter != null) sourceHighlighter.reset();
@@ -357,7 +370,7 @@ final class DiagramWindow implements TraceClient.Listener {
             animationProgress = 0;
             diagram.setFrame(frame, 0);
             if (pause.isSelected()) {
-                if (sourceHighlighter != null) sourceHighlighter.show(frame.source());
+                markPausedSource();
                 completePausedFrame();
             }
             else if (speed.getValue() >= 4.5) releaseAnimation();
@@ -393,9 +406,26 @@ final class DiagramWindow implements TraceClient.Listener {
 
     private void updateStepButton() {
         step.setDisable(!pause.isSelected() || pause.isDisabled() || animation == null || completingPausedFrame);
+        revealSource.setDisable(!pause.isSelected() || animation == null || animation.source() == null);
         String label = animationProgress < 1 && !completingPausedFrame
             ? "Aktuellen Schritt zu Ende zeigen (F8)" : "Nächsten Schritt zeigen (F8)";
         step.setAccessibleText(label);
         step.getTooltip().setText(label);
+    }
+
+    private void markPausedSource() {
+        showPausedSource(followSource.isSelected() ? SourceHighlighter.Focus.FOLLOW : SourceHighlighter.Focus.KEEP);
+    }
+
+    private void revealPausedSource() {
+        // BlueJ can activate a separate window. Let JavaFX dismiss the menu first.
+        Platform.runLater(() -> {
+            if (stage.isShowing()) showPausedSource(SourceHighlighter.Focus.REVEAL);
+        });
+    }
+
+    private void showPausedSource(SourceHighlighter.Focus focus) {
+        if (sourceHighlighter != null && pause.isSelected() && animation != null)
+            sourceHighlighter.show(animation.source(),focus);
     }
 }
