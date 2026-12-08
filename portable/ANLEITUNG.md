@@ -19,7 +19,7 @@ Gestrichelte Pfeile an Methoden zeigen Parameter und lokale Variablen. Zeige auf
 
 **Folgen** bewegt die Kamera mit der Aktion. Mit dem Mausrad, **+** und **−** lässt sich zoomen. Ziehen am freien Hintergrund verschiebt den Ausschnitt. Die Prozent-Schaltfläche zeigt wieder alle Karten. **Folgen** kann nach manueller Navigation erneut eingeschaltet werden.
 
-Die Pause-Schaltfläche oder **Leertaste** hält die Animation und den beobachteten Programmablauf am nächsten instrumentierten Punkt an. Der Ausschnitt bleibt dabei manuell bedienbar.
+Drücke vor dem Aufruf **Pause** oder **Leertaste**. Mit **Schritt** oder **F8** gehst du dann von Ereignis zu Ereignis. Bei `vorneEinfuegen(5)` kannst du am Konstruktor mit `this`, am Ergebnis von `new` und an der Zuweisung zu `erstes` anhalten.
 
 Über **Projekt öffnen** ist auch **Verleih** verfügbar. In **Projekt.txt** lässt sich ein anderer Startordner eintragen. Einstellungen und Laufzeitdaten liegen im Ordner **Einstellungen**. Das Startprotokoll steht unter `Einstellungen/start.log`.
 

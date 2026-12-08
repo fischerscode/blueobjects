@@ -28,6 +28,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
     private static final String PAUSE = "M8 4 V18 M15 4 V18";
     private static final String PLAY = "M7 4 L18 11 L7 18 Z";
+    private static final String STEP = "M5 5 L14 11 L5 17 Z M17 5 V17";
     private static final String FOLLOW = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M11 7 A4 4 0 1 1 11 15 A4 4 0 1 1 11 7";
     private static final String FIT = "M2 8 V3 H7 M15 3 H20 V8 M20 14 V19 H15 M7 19 H2 V14 M7 8 H15 V14 H7 Z";
     private static final String MINUS = "M5 11 H17";
@@ -45,23 +46,32 @@ final class DiagramWindow implements TraceClient.Listener {
     private String pendingGc = "";
     private final TraceClient client;
     private final ToggleButton pause = new ToggleButton("", icon(PAUSE));
+    private final Button step = new Button("", icon(STEP));
     private final Button fit = new Button("100 %", icon(FIT));
     private Frame animation;
     private double animationProgress = 1;
+    private boolean completingPausedFrame;
     private long lastPulse;
 
     private final AnimationTimer timer = new AnimationTimer() {
         @Override public void handle(long now) {
             double elapsed = lastPulse == 0 ? 0 : Math.min(.075,(now-lastPulse)*1e-9);
             lastPulse = now;
-            boolean playing = !pause.isSelected();
+            boolean playing = !pause.isSelected() || completingPausedFrame;
             if (animation != null && playing)
                 animationProgress = Math.min(1,animationProgress + elapsed*1000/animation.duration());
             diagram.pulse(elapsed,playing,animationProgress);
             int zoom = diagram.zoomPercent();
             String percent = zoom + " %";
             if (!fit.getText().equals(percent)) fit.setText(percent);
-            if (animation != null && animationProgress >= 1) finishAnimation();
+            if (animation != null && animationProgress >= 1) {
+                if (!pause.isSelected()) releaseAnimation();
+                else if (completingPausedFrame) {
+                    // Keep the new frame visible and unacknowledged until the next click.
+                    completingPausedFrame = false;
+                    updateStepButton();
+                }
+            }
         }
     };
 
@@ -120,6 +130,10 @@ final class DiagramWindow implements TraceClient.Listener {
         pause.getStyleClass().add("tool-button");
         pause.setDisable(true);
         tooltip(pause,"Ausführung pausieren (Leertaste)");
+        step.getStyleClass().add("tool-button");
+        step.setDisable(true);
+        tooltip(step,"Nächsten Schritt zeigen (F8)");
+        step.setOnAction(event -> advanceOneStep());
         Button zoomOut = zoomButton(MINUS,"Verkleinern",1/1.2);
         Button zoomIn = zoomButton(PLUS,"Vergrößern",1.2);
         fit.getStyleClass().add("tool-button");
@@ -130,7 +144,7 @@ final class DiagramWindow implements TraceClient.Listener {
             diagram.fitAll();
         });
 
-        HBox playback = group(pause,icon(GAUGE),speed,speedText);
+        HBox playback = group(pause,step,icon(GAUGE),speed,speedText);
         HBox overlays = group(methods,values,follow);
         HBox navigation = group(zoomOut,fit,zoomIn);
         HBox tools = group(arrange,gc,status);
@@ -157,6 +171,7 @@ final class DiagramWindow implements TraceClient.Listener {
         client = new TraceClient(project, this);
         pause.selectedProperty().addListener((obs,before,paused) -> {
             client.setPaused(paused);
+            completingPausedFrame = false;
             pause.setGraphic(icon(paused ? PLAY : PAUSE));
             String action = paused ? "Ausführung fortsetzen (Leertaste)" : "Ausführung pausieren (Leertaste)";
             pause.setAccessibleText(action);
@@ -164,7 +179,14 @@ final class DiagramWindow implements TraceClient.Listener {
             if (paused) diagram.stopFollowingMotion();
             else {
                 diagram.resumeFollowingMotion();
-                if (speed.getValue() >= 4.5) finishAnimation();
+                if (speed.getValue() >= 4.5) releaseAnimation();
+            }
+            updateStepButton();
+        });
+        scene.addEventFilter(KeyEvent.KEY_RELEASED,event -> {
+            if (event.getCode() == KeyCode.F8 && !step.isDisabled()) {
+                step.fire();
+                event.consume();
             }
         });
         scene.addEventFilter(KeyEvent.KEY_PRESSED,event -> {
@@ -194,7 +216,7 @@ final class DiagramWindow implements TraceClient.Listener {
             int index = Math.max(0, Math.min(5, (int) Math.round(b.doubleValue())));
             speedText.setText(SPEEDS[index]);
             client.setDelay(DELAYS[index]);
-            if (index == 5 && !pause.isSelected()) finishAnimation();
+            if (index == 5 && !pause.isSelected()) releaseAnimation();
         });
         ChangeListener<Boolean> ownerClosed = (obs, was, showing) -> {
             if (!showing) stage.close();
@@ -280,8 +302,7 @@ final class DiagramWindow implements TraceClient.Listener {
     @Override public void connected() {
         resetGc(true);
         pause.setDisable(false);
-        animation = null;
-        animationProgress = 1;
+        resetPlayback();
         diagram.reset();
         connection(true, "Mit der Projekt-VM verbunden");
     }
@@ -290,8 +311,7 @@ final class DiagramWindow implements TraceClient.Listener {
         resetGc(false);
         pause.setDisable(true);
         pause.setSelected(false);
-        animation = null;
-        animationProgress = 1;
+        resetPlayback();
         diagram.reset();
         connection(false, "Projekt-VM nicht erreichbar. Java-VM in BlueJ zurücksetzen.");
     }
@@ -299,23 +319,49 @@ final class DiagramWindow implements TraceClient.Listener {
     @Override public void frame(Frame frame) {
         if (!pendingGc.isEmpty() && frame.gcCompleted().equals(pendingGc)) resetGc(true);
         if (frame.kind() == Kind.SNAPSHOT) {
-            if (animation != null) finishAnimation();
+            resetPlayback();
             diagram.setFrame(frame, 1);
         } else {
-            if (animation != null) finishAnimation();
             animation = frame;
             animationProgress = 0;
             diagram.setFrame(frame, 0);
-            if (pause.isSelected()) diagram.stopFollowingMotion();
-            else if (speed.getValue() >= 4.5) finishAnimation();
+            if (pause.isSelected()) completePausedFrame();
+            else if (speed.getValue() >= 4.5) releaseAnimation();
         }
+        updateStepButton();
     }
 
-    private void finishAnimation() {
+    private void advanceOneStep() {
+        if (step.isDisabled()) return;
+        if (animationProgress < 1) completePausedFrame();
+        else releaseAnimation();
+        updateStepButton();
+    }
+
+    private void completePausedFrame() {
+        completingPausedFrame = true;
+        diagram.resumeFollowingMotion();
+    }
+
+    private void releaseAnimation() {
         if (animation == null) return;
-        animationProgress = 1;
-        diagram.setProgress(1);
+        if (animationProgress < 1) diagram.setProgress(1);
         client.acknowledge(animation);
+        resetPlayback();
+    }
+
+    private void resetPlayback() {
         animation = null;
+        animationProgress = 1;
+        completingPausedFrame = false;
+        updateStepButton();
+    }
+
+    private void updateStepButton() {
+        step.setDisable(!pause.isSelected() || pause.isDisabled() || animation == null || completingPausedFrame);
+        String label = animationProgress < 1 && !completingPausedFrame
+            ? "Aktuellen Schritt zu Ende zeigen (F8)" : "Nächsten Schritt zeigen (F8)";
+        step.setAccessibleText(label);
+        step.getTooltip().setText(label);
     }
 }

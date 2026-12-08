@@ -58,7 +58,9 @@ public class AgentIntegrationTest {
             check(Wire.readFrame(session.resolve("frame")).sequence() == first.sequence(),
                 "A live pause must outlast the animation watchdog");
             seq = first.sequence();
-            control(session, seq, 180);
+            control(session, seq, 180, "", true);
+            boolean stepping = true;
+            List<Kind> pausedStops = new ArrayList<>();
             boolean transfer = false, back = false, exceptionExit = false, implicitExit = false;
             List<Frame> rewires = new ArrayList<>(), entries = new ArrayList<>(), creationEvents = new ArrayList<>();
             List<Frame> constructionResults = new ArrayList<>();
@@ -66,6 +68,13 @@ public class AgentIntegrationTest {
             long deadline = System.nanoTime() + 10_000_000_000L;
             while (!Files.exists(project.resolve("done")) && System.nanoTime() < deadline) {
                 Frame f = await(session, seq);
+                if (stepping && f.kind() != Kind.SNAPSHOT) {
+                    Thread.sleep(250);
+                    check(Wire.readFrame(session.resolve("frame")).sequence() == f.sequence()
+                        && !Files.exists(project.resolve("done")), "One acknowledgement must stop at the very next event");
+                    pausedStops.add(f.kind());
+                    if (f.kind() == Kind.REWIRE) stepping = false;
+                }
                 if (f.kind() == Kind.REWIRE && f.from() == a.id()) rewires.add(f);
                 if (f.kind() == Kind.ENTER) entries.add(f);
                 if (f.kind() == Kind.CREATE || f.kind() == Kind.CONSTRUCTOR_EXIT) creationEvents.add(f);
@@ -79,8 +88,12 @@ public class AgentIntegrationTest {
                 if (f.kind() == Kind.EXIT && f.from() == b.id() && f.to() == a.id()) back = true;
                 if (f.kind() == Kind.EXIT && f.method().endsWith(".fail()")) exceptionExit = true;
                 if (f.kind() == Kind.EXIT && f.method().endsWith(".implicitFailure()")) implicitExit = true;
-                seq = f.sequence(); control(session, seq, 180);
+                seq = f.sequence(); control(session, seq, 180, "", stepping);
             }
+            check(!pausedStops.isEmpty() && pausedStops.getFirst()==Kind.CREATE && pausedStops.getLast()==Kind.REWIRE
+                    && pausedStops.indexOf(Kind.CONSTRUCTOR_EXIT) < pausedStops.indexOf(Kind.NEW_RESULT)
+                    && pausedStops.contains(Kind.CONSTRUCTOR_EXIT),
+                "Paused stops must include initialization, the new value and the field write in execution order");
             check(transfer && back && exceptionExit && implicitExit, "Missing call, return or exception-unwind event");
             check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".increase()")
                     && f.field().endsWith(".next")), "A verified direct field access should carry the call");
@@ -132,11 +145,16 @@ public class AgentIntegrationTest {
             Thread.sleep(250);
             check(Wire.readFrame(session.resolve("frame")).sequence() == pending.sequence()
                 && !Files.exists(project.resolve("done2")), "Pause must also hold at original speed");
+            control(session, pending.sequence(), 0, "", true);
+            Frame nextStep = await(session, pending.sequence());
+            Thread.sleep(250);
+            check(nextStep.kind()!=Kind.SNAPSHOT && Wire.readFrame(session.resolve("frame")).sequence()==nextStep.sequence()
+                && !Files.exists(project.resolve("done2")), "Stepping must also pause again at original speed");
             // Close the UI during an unacknowledged event; it must release the user thread.
             Files.deleteIfExists(session.resolve("control"));
             waitFile(project.resolve("done2"), 100);
             control(session, 0, 0);
-            Frame fast = await(session, pending.sequence());
+            Frame fast = await(session, nextStep.sequence());
             check(fast.kind() == Kind.SNAPSHOT, "Original speed should only produce snapshots");
             Files.createFile(project.resolve("go3"));
             waitFile(project.resolve("done3"), 300);
@@ -173,7 +191,7 @@ public class AgentIntegrationTest {
             Files.deleteIfExists(session.resolve("control"));
             Files.createFile(project.resolve("quit"));
             check(process.waitFor(5, TimeUnit.SECONDS) && process.exitValue() == 0, "VM failed to stop");
-            System.out.println("PASS: object graph, call/return, pause, GC, rewires, constructors and class loader reset");
+            System.out.println("PASS: object graph, call/return, pause and single steps, GC, rewires, constructors and class loader reset");
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();

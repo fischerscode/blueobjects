@@ -582,6 +582,10 @@ final class DiagramCanvas extends Canvas {
         Set<Long> explained = new HashSet<>();
         Queue<Long> pending = new ArrayDeque<>();
         for (Node node : nodes.values()) if (node.onBench()) pending.add(node.id());
+    private boolean wasRewired(Node node, Field field) {
+        return frame.kind() == Kind.REWIRE && node.id() == frame.from() && field.key().equals(frame.field());
+    }
+
         for (Activity activity : frame.activities()) {
             if (activity.object() != 0) pending.add(activity.object());
             if (activity.running()) for (MethodReference reference : activity.references()) pending.add(reference.target());
@@ -902,13 +906,14 @@ final class DiagramCanvas extends Canvas {
                 Node target = nodes.get(node.fields().get(i).target());
                 if (target == null) continue;
                 if (reveal < .95 && (node.id()==birthObject || target.id()==birthObject)) continue;
-                boolean updating = isRewiring() && node.id() == frame.from()
-                    && node.fields().get(i).key().equals(frame.field());
+                boolean rewired = wasRewired(node,node.fields().get(i));
+                boolean updating = rewired && isRewiring();
                 Curve curve = reference(node, i, target);
                 boolean dispatch = travelling && fieldPath != null && fieldPath.equals(curve);
                 boolean orphan = !node.visiblyReachable();
-                Color wireColor = updating || dispatch ? ACTION : orphan ? UNREACHABLE_OUTLINE : EDGE;
-                paintCurve(g, curve, wireColor, dispatch ? 2.8 : updating ? 1.25 : 1.8, orphan || updating);
+                Color wireColor = rewired || dispatch ? ACTION : orphan ? UNREACHABLE_OUTLINE : EDGE;
+                paintCurve(g, curve, wireColor, dispatch ? 2.8 : updating ? 1.25 : rewired ? 2.3 : 1.8,
+                    orphan || updating);
                 arrow(g, curve, wireColor);
             }
         }
@@ -1012,7 +1017,7 @@ final class DiagramCanvas extends Canvas {
 
         for (int i=0; i<n.fields().size(); i++) {
             Field f=n.fields().get(i); double rowY=y+HEADER+i*FIELD;
-            boolean rewired=isRewiring() && n.id()==frame.from() && f.key().equals(frame.field());
+            boolean rewired=wasRewired(n,f);
             if (rewired) {
                 g.setFill(SELECTION); g.fillRoundRect(x+7,rowY+1,W-14,FIELD-2,7,7);
                 g.setStroke(ACTIVE); g.setLineWidth(1.3);
