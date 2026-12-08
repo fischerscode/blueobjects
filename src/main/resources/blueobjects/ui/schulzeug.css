@@ -1,0 +1,67 @@
+.root {
+    -fx-font-family: "System";
+    -fx-font-size: 14px;
+    -fx-text-fill: #1D1D1F;
+    -fx-background-color: #F5F5F7;
+}
+.toolbar {
+    -fx-background-color: #F5F5F7;
+    -fx-border-color: transparent transparent #D9D9DF transparent;
+    -fx-border-width: 1;
+}
+.tool-button {
+    -fx-background-color: white;
+    -fx-border-color: #D9D9DF;
+    -fx-background-radius: 10;
+    -fx-border-radius: 10;
+    -fx-padding: 6 10;
+    -fx-min-width: 44;
+    -fx-min-height: 40;
+    -fx-font-weight: 500;
+    -fx-text-fill: #1D1D1F;
+    -fx-cursor: hand;
+}
+.tool-button:hover {
+    -fx-background-color: #EDF5FF;
+}
+.tool-button:pressed {
+    -fx-background-color: #DCEEFF;
+}
+.tool-button:selected {
+    -fx-background-color: #DCEEFF;
+    -fx-border-color: #007AFF;
+    -fx-border-width: 1.5;
+}
+.tool-button:focused {
+    -fx-border-color: #007AFF;
+    -fx-border-width: 2;
+}
+.slider .track {
+    -fx-background-color: #85858B;
+    -fx-background-radius: 3;
+    -fx-pref-height: 4;
+}
+.slider .thumb {
+    -fx-background-color: #0066D6;
+    -fx-background-radius: 100;
+    -fx-pref-width: 15;
+    -fx-pref-height: 15;
+}
+.slider:focused .thumb {
+    -fx-border-color: #007AFF;
+    -fx-border-width: 2;
+    -fx-border-radius: 100;
+    -fx-border-insets: -4;
+}
+.scroll-pane, .scroll-pane > .viewport {
+    -fx-background-color: white;
+    -fx-background: white;
+    -fx-padding: 0;
+}
+.tooltip {
+    -fx-background-color: #303033;
+    -fx-text-fill: white;
+    -fx-background-radius: 7;
+    -fx-padding: 6 8;
+    -fx-font-size: 13px;
+}

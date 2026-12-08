@@ -1,0 +1,393 @@
+package blueobjects.agent;
+
+import blueobjects.protocol.Wire;
+import blueobjects.protocol.MethodNames;
+import blueobjects.protocol.Wire.*;
+import java.io.IOException;
+import java.lang.ref.*;
+import java.lang.reflect.Modifier;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.ConcurrentHashMap;
+
+public final class RuntimeTrace {
+    private static volatile RuntimeTrace instance;
+    private final Path dir, project;
+    private final ReentrantLock lock = new ReentrantLock();
+    private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
+    private final Map<Identity, Tracked> objects = new LinkedHashMap<>();
+    private final Map<String, Integer> nameCounters = new HashMap<>();
+    private final Map<BenchKey, WeakReference<Object>> bench = new ConcurrentHashMap<>();
+    private final Map<Long, Deque<Call>> stacks = new HashMap<>();
+    private final ClassValue<Boolean> projectClass = new ClassValue<>() {
+        @Override protected Boolean computeValue(Class<?> type) {
+            return ProjectTransformer.belongsTo(project, type.getProtectionDomain());
+        }
+    };
+    private final ClassValue<List<String>> instanceMethods = new ClassValue<>() {
+        @Override protected List<String> computeValue(Class<?> cls) {
+            Map<String, String> methods = new LinkedHashMap<>();
+            for (Class<?> type = cls; type != null && projectClass.get(type); type = type.getSuperclass()) {
+                try {
+                    Arrays.stream(type.getDeclaredMethods())
+                        .filter(m -> !Modifier.isStatic(m.getModifiers()) && !Modifier.isAbstract(m.getModifiers()) && !m.isSynthetic())
+                        .map(MethodNames::signature)
+                        .sorted(Comparator.comparing(MethodNames::display).thenComparing(m -> m))
+                        .forEach(m -> methods.putIfAbsent(MethodNames.memberKey(m), m));
+                } catch (RuntimeException | LinkageError ignored) {}
+            }
+            return methods.values().stream().limit(Wire.MAX_METHODS).toList();
+        }
+    };
+    private final ClassValue<Map<String, Optional<java.lang.reflect.Field>>> writeFields = new ClassValue<>() {
+        @Override protected Map<String, Optional<java.lang.reflect.Field>> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
+        }
+    };
+    private long nextObject = 1, sequence;
+    private long lastSnapshot;
+    private volatile Control lease;
+    private boolean published;
+    private record Call(long object, String method) {}
+    private record BenchKey(String scope, String name) {}
+    private static final class Tracked {
+        final long id;
+        final String stem;
+        String name;
+        Tracked(long id, String stem, String name) { this.id = id; this.stem = stem; this.name = name; }
+    }
+
+    static void start(Path project) throws IOException {
+        var root = Wire.projectDirectory(project);
+        Files.createDirectories(root);
+        String session = UUID.randomUUID().toString();
+        Path dir = Files.createDirectory(root.resolve(session));
+        var runtime = new RuntimeTrace(project, dir);
+        Wire.writeSession(root, session);
+        instance = runtime;
+        Thread.ofPlatform().daemon().name("BlueObjects snapshots").start(runtime::refresh);
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+            for (String name : List.of("frame", "control")) {
+                try { Files.deleteIfExists(dir.resolve(name)); } catch (IOException ignored) {}
+            }
+            try { Files.deleteIfExists(dir); } catch (IOException ignored) {}
+        }, "BlueObjects cleanup"));
+    }
+
+    private RuntimeTrace(Path project, Path dir) { this.project = project; this.dir = dir; }
+
+    public static void enter(Object receiver, String method) {
+        RuntimeTrace runtime = instance;
+        if (runtime != null) {
+            try { runtime.enterMethod(receiver, method); }
+            catch (RuntimeException | LinkageError ignored) {}
+        }
+    }
+    public static void exit() {
+        RuntimeTrace runtime = instance;
+        if (runtime != null) {
+            try { runtime.exitMethod(); }
+            catch (RuntimeException | LinkageError ignored) {}
+        }
+    }
+
+    /** Called by BlueJ after successful insertion/removal in a package's object bench. */
+    public static void benchAdded(String scope, String name, Object value) {
+        RuntimeTrace runtime = instance;
+        if (runtime == null || name == null || value == null) return;
+        try { runtime.bench.put(new BenchKey(scope, name), new WeakReference<>(value)); }
+        catch (RuntimeException | LinkageError ignored) {}
+    }
+    public static void benchRemoved(String scope, String name) {
+        RuntimeTrace runtime = instance;
+        if (runtime == null || name == null) return;
+        try { runtime.bench.remove(new BenchKey(scope, name)); }
+        catch (RuntimeException | LinkageError ignored) {}
+    }
+
+    public static long beforeReferenceWrite(Object owner, String symbolicField) {
+        RuntimeTrace runtime = instance;
+        if (runtime == null || owner == null) return -1;
+        Control lease = runtime.lease;
+        if (lease == null || !lease.live() || lease.delay() == 0) return -1;
+        try {
+            if (!runtime.projectClass.get(owner.getClass())) return -1;
+            var field = runtime.resolveField(owner.getClass(), symbolicField);
+            if (field == null) return -1;
+            Object oldValue = field.get(owner);
+            if (oldValue == null || oldValue instanceof String
+                || !runtime.projectClass.get(oldValue.getClass())) return 0;
+            runtime.lock.lock();
+            try { return runtime.id(oldValue); }
+            finally { runtime.lock.unlock(); }
+        } catch (IllegalAccessException | RuntimeException | LinkageError ignored) { return -1; }
+    }
+
+    public static void referenceWritten(long oldTarget, Object owner, Object value, String symbolicField) {
+        RuntimeTrace runtime = instance;
+        if (runtime == null || owner == null || oldTarget < 0) return;
+        try { runtime.recordReference(oldTarget, owner, value, symbolicField); }
+        catch (RuntimeException | LinkageError ignored) {}
+    }
+
+    private java.lang.reflect.Field resolveField(Class<?> concrete, String symbolic) {
+        return writeFields.get(concrete).computeIfAbsent(symbolic, key -> {
+            int dot = key.lastIndexOf('.');
+            String owner = key.substring(0, dot), name = key.substring(dot + 1);
+            Class<?> type = concrete;
+            while (type != null && !type.getName().equals(owner)) type = type.getSuperclass();
+            for (; type != null; type = type.getSuperclass()) {
+                try {
+                    var field = type.getDeclaredField(name);
+                    return field.isSynthetic() || !field.trySetAccessible() ? Optional.empty() : Optional.of(field);
+                } catch (NoSuchFieldException ignored) {}
+            }
+            return Optional.empty();
+        }).orElse(null);
+    }
+
+    private void recordReference(long old, Object owner, Object value, String symbolicField) {
+        var field = resolveField(owner.getClass(), symbolicField);
+        if (field == null) return;
+        String key = field.getDeclaringClass().getName() + "." + field.getName();
+        lock.lock();
+        try {
+            Tracked source = track(owner);
+            long next = value != null && !(value instanceof String) && projectClass.get(value.getClass()) ? id(value) : 0;
+            if (old == next) return;
+            Deque<Call> stack = stacks.get(Thread.currentThread().threadId());
+            Call active = stack == null ? null : stack.peek();
+            event(Kind.REWIRE, source.id, next, active == null ? "" : active.method, "", old, key);
+        } finally { lock.unlock(); }
+    }
+
+    private void enterMethod(Object receiver, String method) {
+        lock.lock();
+        try {
+            long thread = Thread.currentThread().threadId();
+            var stack = stacks.computeIfAbsent(thread, k -> new ArrayDeque<>());
+            Call caller = stack.peek();
+            long from = caller == null ? 0 : caller.object;
+            long target = receiver == null ? 0 : id(receiver);
+            stack.push(new Call(target, method));
+            event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "");
+        } finally { lock.unlock(); }
+    }
+
+    private void exitMethod() {
+        lock.lock();
+        try {
+            long thread = Thread.currentThread().threadId();
+            var stack = stacks.get(thread);
+            if (stack == null || stack.isEmpty()) return;
+            Call call = stack.pop();
+            Call caller = stack.peek();
+            long target = caller == null ? 0 : caller.object;
+            if (stack.isEmpty()) stacks.remove(thread);
+            event(Kind.EXIT, call.object, target, call.method, caller == null ? "" : caller.method, 0, "");
+        } finally { lock.unlock(); }
+    }
+
+    private void event(Kind kind, long from, long to, String method, String caller, long previousTarget, String field) {
+        Control control = lease;
+        if (control == null || !control.live() || control.delay() == 0) return;
+        control = control();
+        if (control == null || control.delay() == 0) return;
+        long seq = ++sequence;
+        try {
+            Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
+                control.delay(), snapshot(), activities()));
+            published = true;
+            // The actual user thread stops here until the animation has finished.
+            // A closed/unresponsive view cannot leave the program suspended indefinitely.
+            long deadline = System.nanoTime() + (control.delay() + Wire.LEASE_MS) * 1_000_000L;
+            while (System.nanoTime() < deadline) {
+                Control current = control();
+                if (current == null || current.delay() == 0
+                    || !current.client().equals(control.client()) || current.acknowledged() >= seq) break;
+                Thread.sleep(15);
+            }
+        } catch (IOException ignored) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private Control control() {
+        try {
+            Control control = Wire.readControl(dir.resolve("control"));
+            return control.live() ? control : null;
+        } catch (IOException e) { return null; }
+    }
+
+    private void refresh() {
+        while (!Thread.currentThread().isInterrupted()) {
+            try {
+                Thread.sleep(80);
+                lease = control();
+                if (!lock.tryLock()) continue;
+                try {
+                    reap();
+                    if (lease == null) {
+                        if (published) {
+                            Files.deleteIfExists(dir.resolve("frame"));
+                            published = false;
+                        }
+                        continue;
+                    }
+                    long now = System.nanoTime();
+                    if (now - lastSnapshot < 100_000_000L) continue;
+                    Wire.writeFrame(dir.resolve("frame"), new Frame(++sequence, Kind.SNAPSHOT, 0, 0,
+                        "", "", 0, "", 0, snapshot(), activities()));
+                    published = true;
+                    lastSnapshot = now;
+                } finally { lock.unlock(); }
+            } catch (IOException | RuntimeException | LinkageError ignored) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private void reap() {
+        Reference<?> dead;
+        while ((dead = collected.poll()) != null) objects.remove(dead);
+        bench.entrySet().removeIf(e -> e.getValue().get() == null);
+    }
+
+    private long id(Object value) { return track(value).id; }
+
+    private Tracked track(Object value) {
+        var probe = new Identity(value, null);
+        Tracked found = objects.get(probe);
+        if (found != null) return found;
+        String simple = value.getClass().getSimpleName();
+        if (simple.isEmpty()) {
+            Class<?> parent = value.getClass().getSuperclass();
+            simple = parent == null ? "Objekt" : parent.getSimpleName();
+        }
+        if (simple.isEmpty()) simple = "Objekt";
+        String stem = simple.equals(simple.toUpperCase(Locale.ROOT))
+            ? simple.toLowerCase(Locale.ROOT)
+            : Character.toLowerCase(simple.charAt(0)) + simple.substring(1);
+        Tracked tracked = new Tracked(nextObject++, stem, nextName(stem));
+        objects.put(new Identity(value, collected), tracked);
+        return tracked;
+    }
+
+    private String nextName(String stem) {
+        return stem + nameCounters.merge(stem, 1, Integer::sum);
+    }
+
+    private String name(Object value, IdentityHashMap<Object, SortedSet<String>> benchNames,
+                        Set<String> reserved) {
+        SortedSet<String> aliases = benchNames.get(value);
+        if (aliases != null) return String.join(", ", aliases);
+        Tracked tracked = track(value);
+        // An explicitly assigned bench name always wins over an automatic name.
+        while (reserved.contains(tracked.name)) tracked.name = nextName(tracked.stem);
+        return tracked.name;
+    }
+
+    private static void addLive(List<Object> live, Object candidate) {
+        if (candidate == null || live.size() >= Wire.MAX_OBJECTS) return;
+        for (Object existing : live) if (existing == candidate) return;
+        live.add(candidate);
+    }
+
+    private List<Node> snapshot() {
+        reap();
+        var benchNames = new IdentityHashMap<Object, SortedSet<String>>();
+        Set<String> reserved = new HashSet<>();
+        // Include even non-project bench names in the reserved set, but only show
+        // project instances. In particular, java.lang.String remains a value.
+        for (var entry : bench.entrySet()) {
+            Object value = entry.getValue().get();
+            if (value == null) continue;
+            reserved.add(entry.getKey().name);
+            if (value instanceof String || !projectClass.get(value.getClass())) continue;
+            benchNames.computeIfAbsent(value, k -> new TreeSet<>()).add(entry.getKey().name);
+            track(value);
+        }
+        List<Object> live = new ArrayList<>();
+        // Prioritize bench roots and receivers of running methods when capped.
+        for (Object value : benchNames.keySet()) addLive(live, value);
+        Set<Long> active = new HashSet<>();
+        for (var stack : stacks.values()) for (Call call : stack) active.add(call.object);
+        for (var entry : objects.entrySet()) {
+            if (active.contains(entry.getValue().id)) addLive(live, entry.getKey().get());
+        }
+        for (Identity key : objects.keySet()) {
+            addLive(live, key.get());
+            if (live.size() == Wire.MAX_OBJECTS) break;
+        }
+        List<Node> nodes = new ArrayList<>();
+        for (int i = 0; i < live.size(); i++) {
+            Object object = live.get(i);
+            List<Field> fields = new ArrayList<>();
+            for (Class<?> type = object.getClass(); type != null && projectClass.get(type);
+                    type = type.getSuperclass()) {
+                for (java.lang.reflect.Field field : type.getDeclaredFields()) {
+                    if (fields.size() == Wire.MAX_FIELDS) break;
+                    if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) continue;
+                    try {
+                        if (!field.trySetAccessible()) continue;
+                        String key = type.getName() + "." + field.getName();
+                        Object value = field.get(object);
+                        long target = 0;
+                        String display;
+                        if (value == null) display = "null";
+                        else if (field.getType().isPrimitive() || value instanceof String) {
+                            display = value instanceof String s ? "\"" + shorten(s) + "\"" : String.valueOf(value);
+                        } else if (projectClass.get(value.getClass())) {
+                            target = id(value);
+                            display = name(value, benchNames, reserved);
+                            addLive(live, value);
+                        } else if (value.getClass().isArray()) {
+                            display = value.getClass().getComponentType().getSimpleName() + "[" +
+                                java.lang.reflect.Array.getLength(value) + "]";
+                        } else display = value.getClass().getSimpleName();
+                        fields.add(new Field(key, field.getName(), shorten(display), target));
+                    } catch (IllegalAccessException | RuntimeException ignored) {
+                        fields.add(new Field(type.getName() + "." + field.getName(), field.getName(), "nicht lesbar", 0));
+                    }
+                }
+            }
+            nodes.add(new Node(id(object), name(object, benchNames, reserved),
+                object.getClass().getName(), List.copyOf(fields), instanceMethods.get(object.getClass())));
+        }
+        return nodes;
+    }
+    private static String shorten(String s) {
+        s = s.replace("\n", "\\n").replace("\r", "\\r");
+        return s.length() > 80 ? s.substring(0, 77) + "…" : s;
+    }
+
+    private List<Activity> activities() {
+        List<Activity> result = new ArrayList<>();
+        for (var entry : stacks.entrySet()) {
+            boolean top = true;
+            for (Call call : entry.getValue()) {
+                if (result.size() >= 1000) return result;
+                result.add(new Activity(entry.getKey(), call.object, call.method, top));
+                top = false;
+            }
+        }
+        return result;
+    }
+
+    private static final class Identity extends WeakReference<Object> {
+        private final int hash;
+        Identity(Object object, ReferenceQueue<Object> queue) {
+            super(object, queue);
+            hash = System.identityHashCode(object);
+        }
+        @Override public int hashCode() { return hash; }
+        @Override public boolean equals(Object other) {
+            if (this == other) return true;
+            Object object = get();
+            return object != null && other instanceof Identity key && key.get() == object;
+        }
+    }
+}

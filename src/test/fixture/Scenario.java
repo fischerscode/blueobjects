@@ -1,0 +1,78 @@
+import java.nio.file.*;
+import java.lang.ref.WeakReference;
+import bluej.runtime.ExecServer;
+
+public class Scenario {
+    static class Counter {
+        int number;
+        Counter next;
+        String label = "Hallo";
+        Counter(int initial) { number = initial; }
+        void increase() { number++; }
+        void rewire(Counter target) {
+            next = target;
+            next = target; // Writing the same reference must not create a new event.
+        }
+        int forward() {
+            next.increase();
+            try { next.fail(); } catch (IllegalStateException expected) {}
+            try { next.implicitFailure(); } catch (ArithmeticException expected) {}
+            next.increase();
+            return next.number;
+        }
+        void fail() { throw new IllegalStateException("expected"); }
+        void implicitFailure() { int zero = 0; int result = 42 / zero; }
+        @Override public boolean equals(Object other) { return other instanceof Counter; }
+        @Override public int hashCode() { return 1; }
+    }
+    static class Child extends Counter {
+        Child(int initial) { super(initial); }
+        @Override void increase() { super.increase(); }
+    }
+
+    public static void main(String[] args) throws Exception {
+        Counter a = new Counter(10);
+        Counter b = new Child(20);
+        a.next = b;
+        ExecServer.addObject("scope", "meinZaehler", a);
+        ExecServer.addObject("scope", "text", "Kein Objekt");
+        WeakReference<Counter> collectible = createCollectible();
+        Files.writeString(Path.of("ready"), "ready");
+        waitFor("go");
+        // Several changes between method boundaries, with the final connection unchanged.
+        Counter replacement = new Counter(30);
+        a.rewire(replacement);
+        a.rewire(null);
+        a.rewire(b);
+        int result = a.forward();
+        if (result != 22) throw new AssertionError("Program changed: " + result);
+        Files.writeString(Path.of("done"), "done");
+        waitFor("go2");
+        int secondResult = a.forward();
+        if (secondResult != 24) throw new AssertionError("Program changed: " + secondResult);
+        Files.writeString(Path.of("done2"), "done");
+        waitFor("go3");
+        int thirdResult = a.forward();
+        if (thirdResult != 26) throw new AssertionError("Program changed: " + thirdResult);
+        ExecServer.removeObject("scope", "meinZaehler");
+        ExecServer.addObject("scope", "umbenannt", a);
+        ExecServer.removeObject("scope", "voruebergehend");
+        for (int i = 0; i < 100 && collectible.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        if (collectible.get() != null) throw new AssertionError("Collected object was retained");
+        Files.writeString(Path.of("done3"), "done");
+        waitFor("quit");
+    }
+
+    private static WeakReference<Counter> createCollectible() {
+        Counter disposable = new Counter(99);
+        ExecServer.addObject("scope", "voruebergehend", disposable);
+        return new WeakReference<>(disposable);
+    }
+
+    private static void waitFor(String name) throws Exception {
+        while (!Files.exists(Path.of(name))) Thread.sleep(10);
+    }
+}

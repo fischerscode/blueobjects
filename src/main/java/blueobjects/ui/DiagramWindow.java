@@ -1,0 +1,210 @@
+package blueobjects.ui;
+
+import blueobjects.protocol.Wire.Frame;
+import blueobjects.protocol.Wire.Kind;
+import javafx.animation.AnimationTimer;
+import javafx.animation.PauseTransition;
+import javafx.beans.value.ChangeListener;
+import javafx.geometry.*;
+import javafx.scene.Scene;
+import javafx.scene.control.*;
+import javafx.scene.layout.*;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.*;
+import javafx.stage.Stage;
+import javafx.util.Duration;
+
+import java.io.IOException;
+import java.nio.file.Path;
+
+final class DiagramWindow implements TraceClient.Listener {
+    private static final int[] DELAYS = {2000, 1500, 750, 375, 180, 0};
+    private static final String[] SPEEDS = {"0,375×", "0,5×", "1×", "2×", "4×", "Originaltempo"};
+    private static final String EYE = "M2 11 Q11 1 20 11 Q11 21 2 11 Z M14 11 A3 3 0 1 1 8 11 A3 3 0 1 1 14 11";
+    private static final String EYE_OFF = "M3 3 L19 19 M5 7 Q12 3 20 11 Q18 14 15 16 M3 8 L2 11 Q7 18 12 17";
+    private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
+    private static final String GAUGE = "M3 17 A8 8 0 1 1 19 17 M11 12 L16 7 M11 12 A1.5 1.5 0 1 1 8 12 A1.5 1.5 0 1 1 11 12";
+    private static final String LINK = "M10 7 L12 5 Q15 2 18 5 L19 6 Q22 9 19 12 L16 15 M12 15 L10 17 Q7 20 4 17 L3 16 Q0 13 3 10 L6 7 M7 15 L15 7";
+    private static final String UNLINK = "M5 17 L3 15 Q0 12 4 8 L7 5 M15 17 L18 14 Q21 11 18 8 L16 6 M3 3 L19 19";
+    private final Stage stage = new Stage();
+    private final Label status = new Label();
+    private final Label speedText = new Label("1×");
+    private final DiagramCanvas diagram = new DiagramCanvas();
+    private final Slider speed = new Slider(0, 5, 2);
+    private final TraceClient client;
+    private Frame animation;
+    private long started;
+
+    private final AnimationTimer timer = new AnimationTimer() {
+        @Override public void handle(long now) {
+            if (animation == null) return;
+            if (started == 0) started = now;
+            double progress = Math.min(1, (now - started) / (animation.duration() * 1_000_000.0));
+            diagram.setProgress(progress);
+            if (progress >= 1) finishAnimation();
+        }
+    };
+
+    DiagramWindow(Path project, Stage owner, Runnable onClose) throws IOException {
+        // An owned JavaFX stage is permanently above its owner on Windows.
+        // Keep this a regular, non-modal top-level window instead.
+        stage.setTitle("BlueObjects · " + project.getFileName());
+        stage.setAlwaysOnTop(false);
+        stage.setWidth(1100);
+        stage.setHeight(720);
+        stage.setMinWidth(530);
+        stage.setMinHeight(320);
+
+        speed.setMajorTickUnit(1);
+        speed.setMinorTickCount(0);
+        speed.setSnapToTicks(true);
+        speed.setShowTickMarks(true);
+        speed.setAccessibleText("Ausführungsgeschwindigkeit");
+        speed.setBlockIncrement(1);
+        speed.setMinWidth(80);
+        speed.setPrefWidth(160);
+        tooltip(speed, "Ausführungsgeschwindigkeit");
+        speedText.setStyle("-fx-font-weight: 500; -fx-text-fill: #1D1D1F;");
+        speedText.setMinWidth(100);
+
+        ToggleButton methods = new ToggleButton("Methoden", icon(EYE));
+        methods.getStyleClass().add("tool-button");
+        methods.setSelected(true);
+        tooltip(methods, "Methoden anzeigen oder ausblenden");
+        methods.selectedProperty().addListener((obs, a, b) -> {
+            methods.setGraphic(icon(b ? EYE : EYE_OFF));
+            diagram.setShowMethods(b);
+        });
+
+        Button arrange = new Button();
+        arrange.setGraphic(icon(ARRANGE));
+        arrange.getStyleClass().add("tool-button");
+        arrange.setOnAction(e -> diagram.arrange());
+        tooltip(arrange, "Objekte automatisch anordnen");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+        Region separator = new Region();
+        separator.setMinWidth(1);
+        separator.setMaxWidth(1);
+        separator.setPrefHeight(24);
+        separator.setMaxHeight(24);
+        separator.setStyle("-fx-background-color: #D9D9DF;");
+        HBox header = new HBox(8, methods, arrange, separator, icon(GAUGE), speed, speedText, spacer, status);
+        header.getStyleClass().add("toolbar");
+        header.setAlignment(Pos.CENTER_LEFT);
+        header.setPadding(new Insets(4, 12, 4, 12));
+        connection(false, "Warte auf die Projekt-VM. Falls nötig, Java-VM in BlueJ zurücksetzen.");
+
+        ScrollPane scroller = new ScrollPane(diagram);
+        scroller.setPannable(true);
+        scroller.viewportBoundsProperty().addListener((obs, a, b) ->
+            diagram.setViewport(b.getWidth(), b.getHeight()));
+
+        BorderPane root = new BorderPane();
+        root.setTop(header);
+        root.setCenter(scroller);
+        Scene scene = new Scene(root);
+        scene.getStylesheets().add(getClass().getResource("schulzeug.css").toExternalForm());
+        stage.setScene(scene);
+
+        client = new TraceClient(project, this);
+        speed.valueProperty().addListener((obs, a, b) -> {
+            int index = Math.max(0, Math.min(5, (int) Math.round(b.doubleValue())));
+            speedText.setText(SPEEDS[index]);
+            client.setDelay(DELAYS[index]);
+            if (index == 5) finishAnimation();
+        });
+        ChangeListener<Boolean> ownerClosed = (obs, was, showing) -> {
+            if (!showing) stage.close();
+        };
+        owner.showingProperty().addListener(ownerClosed);
+        stage.setOnHidden(event -> {
+            owner.showingProperty().removeListener(ownerClosed);
+            timer.stop();
+            client.close();
+            onClose.run();
+        });
+        timer.start();
+    }
+
+    private static SVGPath icon(String data) {
+        SVGPath shape = new SVGPath();
+        shape.setContent(data);
+        shape.setFill(Color.TRANSPARENT);
+        shape.setStroke(Color.web("#515154"));
+        shape.setStrokeWidth(1.7);
+        shape.setStrokeLineCap(StrokeLineCap.ROUND);
+        shape.setStrokeLineJoin(StrokeLineJoin.ROUND);
+        shape.setMouseTransparent(true);
+        return shape;
+    }
+
+    private static void tooltip(Control control, String title) {
+        Tooltip tooltip = new Tooltip(title);
+        tooltip.setShowDelay(Duration.millis(400));
+        control.setTooltip(tooltip);
+        control.setAccessibleText(title);
+        // Native JavaFX tooltips handle hover; keyboard focus gets the same hint.
+        PauseTransition delay = new PauseTransition(Duration.millis(400));
+        delay.setOnFinished(e -> {
+            if (!control.isFocused() || control.getScene() == null) return;
+            Bounds screen = control.localToScreen(control.getBoundsInLocal());
+            if (screen != null && control.getScene().getWindow().isShowing())
+                tooltip.show(control, screen.getMinX(), screen.getMaxY()+5);
+        });
+        control.focusedProperty().addListener((obs, before, focused) -> {
+            if (focused) delay.playFromStart();
+            else { delay.stop(); tooltip.hide(); }
+        });
+    }
+
+    private void connection(boolean connected, String description) {
+        SVGPath shape = icon(connected ? LINK : UNLINK);
+        shape.setStroke(Color.web(connected ? "#237344" : "#805500"));
+        status.setGraphic(shape);
+        status.setText(connected ? "" : "VM");
+        status.setStyle("-fx-text-fill: #805500; -fx-font-size: 13px;");
+        status.setAccessibleText(description);
+        Tooltip hint = new Tooltip(description);
+        hint.setShowDelay(Duration.millis(400));
+        status.setTooltip(hint);
+    }
+
+    void show() { stage.show(); }
+    void focus() { stage.toFront(); stage.requestFocus(); }
+    boolean isShowing() { return stage.isShowing(); }
+    void close() { stage.close(); }
+
+    @Override public void connected() {
+        animation = null;
+        diagram.reset();
+        connection(true, "Mit der Projekt-VM verbunden");
+    }
+
+    @Override public void disconnected() {
+        animation = null;
+        diagram.reset();
+        connection(false, "Projekt-VM nicht erreichbar. Java-VM in BlueJ zurücksetzen.");
+    }
+
+    @Override public void frame(Frame frame) {
+        if (frame.kind() == Kind.SNAPSHOT) {
+            if (animation != null) finishAnimation();
+            diagram.setFrame(frame, 1);
+        } else {
+            if (animation != null) finishAnimation();
+            animation = frame;
+            started = 0;
+            diagram.setFrame(frame, 0);
+            if (speed.getValue() >= 4.5) finishAnimation();
+        }
+    }
+
+    private void finishAnimation() {
+        if (animation == null) return;
+        diagram.setProgress(1);
+        client.acknowledge(animation);
+        animation = null;
+    }
+}

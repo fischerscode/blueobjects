@@ -1,0 +1,167 @@
+package blueobjects.protocol;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+import static java.nio.file.StandardCopyOption.*;
+
+public final class Wire {
+    private Wire() {}
+    public static final int MAX_OBJECTS = 60;
+    public static final int MAX_FIELDS = 20;
+    public static final int MAX_METHODS = 40;
+    public static final int MIN_DELAY = 100;
+    public static final int MAX_DELAY = 2000;
+    public static final long LEASE_MS = 3000;
+    public static final int VERSION = 3;
+
+    public record Field(String key, String name, String value, long target) {}
+    public record Node(long id, String name, String type, List<Field> fields, List<String> methods) {}
+    public record Activity(long thread, long object, String method, boolean running) {}
+    public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE }
+    public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
+                        long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities) {}
+    public record Control(String client, long acknowledged, long heartbeat, int delay) {
+        public boolean live() {
+            long age = System.currentTimeMillis() - heartbeat;
+            return age >= -1000 && age < LEASE_MS;
+        }
+    }
+
+    public static Path projectDirectory(Path project) throws IOException {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256")
+                .digest(project.toRealPath().toString().getBytes(StandardCharsets.UTF_8));
+            return Path.of(System.getProperty("blueobjects.home",
+                Path.of(System.getProperty("user.home"), ".blueobjects").toString()),
+                HexFormat.of().formatHex(hash));
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    public static void write(Path destination, Writer writer) throws IOException {
+        Path temp = Files.createTempFile(destination.getParent(), ".write-", ".tmp");
+        try {
+            try (var out = new DataOutputStream(new BufferedOutputStream(Files.newOutputStream(temp)))) {
+                writer.write(out);
+            }
+            for (int attempt = 0;; attempt++) {
+                try {
+                    try { Files.move(temp, destination, ATOMIC_MOVE, REPLACE_EXISTING); }
+                    catch (AtomicMoveNotSupportedException e) { Files.move(temp, destination, REPLACE_EXISTING); }
+                    break;
+                } catch (AccessDeniedException e) {
+                    // Antivirus and readers can briefly hold a file open on Windows.
+                    if (attempt == 4) throw e;
+                    try { Thread.sleep(5); }
+                    catch (InterruptedException interrupted) {
+                        Thread.currentThread().interrupt();
+                        throw new IOException(interrupted);
+                    }
+                }
+            }
+        } finally { Files.deleteIfExists(temp); }
+    }
+
+    @FunctionalInterface public interface Writer { void write(DataOutputStream out) throws IOException; }
+
+    public static void writeControl(Path path, Control control) throws IOException {
+        write(path, out -> {
+            out.writeInt(VERSION); out.writeUTF(control.client); out.writeLong(control.acknowledged);
+            out.writeLong(control.heartbeat); out.writeInt(control.delay);
+        });
+    }
+
+    public static Control readControl(Path path) throws IOException {
+        try (var in = input(path)) {
+            version(in);
+            var control = new Control(in.readUTF(), in.readLong(), in.readLong(), in.readInt());
+            if (control.delay < 0 || control.delay > MAX_DELAY) throw new IOException("Invalid delay");
+            return control;
+        }
+    }
+
+    public static void writeFrame(Path path, Frame f) throws IOException {
+        write(path, out -> {
+            out.writeInt(VERSION); out.writeLong(f.sequence); out.writeByte(f.kind.ordinal());
+            out.writeLong(f.from); out.writeLong(f.to); out.writeUTF(f.method); out.writeUTF(f.caller); out.writeLong(f.previousTarget); out.writeUTF(f.field); out.writeInt(f.duration);
+            out.writeInt(f.nodes.size());
+            for (Node node : f.nodes) {
+                out.writeLong(node.id); out.writeUTF(node.name); out.writeUTF(node.type); out.writeInt(node.fields.size());
+                for (Field field : node.fields) {
+                    out.writeUTF(field.key); out.writeUTF(field.name); out.writeUTF(field.value); out.writeLong(field.target);
+                }
+                out.writeInt(node.methods.size());
+                for (String method : node.methods) out.writeUTF(method);
+            }
+            out.writeInt(f.activities.size());
+            for (Activity activity : f.activities) {
+                out.writeLong(activity.thread); out.writeLong(activity.object);
+                out.writeUTF(activity.method); out.writeBoolean(activity.running);
+            }
+        });
+    }
+
+    public static Frame readFrame(Path path) throws IOException {
+        try (var in = input(path)) {
+            version(in);
+            long seq = in.readLong();
+            int kind = in.readUnsignedByte();
+            if (kind >= Kind.values().length) throw new IOException("Invalid event kind");
+            long from = in.readLong(), to = in.readLong();
+            String method = in.readUTF(), caller = in.readUTF();
+            long previousTarget = in.readLong(); String field = in.readUTF(); int duration = in.readInt();
+            if (duration < 0 || duration > MAX_DELAY) throw new IOException("Invalid event duration");
+            List<Node> nodes = new ArrayList<>();
+            for (int n = count(in, MAX_OBJECTS); n > 0; n--) {
+                long id = in.readLong(); String name = in.readUTF(), type = in.readUTF();
+                List<Field> fields = new ArrayList<>();
+                for (int m = count(in, MAX_FIELDS); m > 0; m--) {
+                    fields.add(new Field(in.readUTF(), in.readUTF(), in.readUTF(), in.readLong()));
+                }
+                List<String> methods = new ArrayList<>();
+                for (int m = count(in, MAX_METHODS); m > 0; m--) methods.add(in.readUTF());
+                nodes.add(new Node(id, name, type, List.copyOf(fields), List.copyOf(methods)));
+            }
+            List<Activity> activities = new ArrayList<>();
+            for (int n = count(in, 1000); n > 0; n--) {
+                activities.add(new Activity(in.readLong(), in.readLong(), in.readUTF(), in.readBoolean()));
+            }
+            return new Frame(seq, Kind.values()[kind], from, to, method, caller, previousTarget, field, duration,
+                List.copyOf(nodes), List.copyOf(activities));
+        }
+    }
+
+    public static String readSession(Path dir) throws IOException {
+        try (var in = input(dir.resolve("session"))) {
+            version(in);
+            String session = in.readUTF();
+            if (!session.matches("[0-9a-f-]{36}")) throw new IOException("Invalid session");
+            long pid = in.readLong();
+            if (ProcessHandle.of(pid).filter(ProcessHandle::isAlive).isEmpty())
+                throw new IOException("Project VM stopped");
+            return session;
+        }
+    }
+
+    public static void writeSession(Path dir, String session) throws IOException {
+        write(dir.resolve("session"), out -> {
+            out.writeInt(VERSION); out.writeUTF(session); out.writeLong(ProcessHandle.current().pid());
+        });
+    }
+
+    private static DataInputStream input(Path path) throws IOException {
+        return new DataInputStream(new BufferedInputStream(Files.newInputStream(path)));
+    }
+    private static void version(DataInputStream in) throws IOException {
+        if (in.readInt() != VERSION) throw new IOException("Incompatible protocol");
+    }
+    private static int count(DataInputStream in, int max) throws IOException {
+        int count = in.readInt();
+        if (count < 0 || count > max) throw new IOException("Invalid count");
+        return count;
+    }
+}
