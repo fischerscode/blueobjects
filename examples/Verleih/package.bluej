@@ -1,0 +1,21 @@
+#BlueJ package file
+package.numDependencies=1
+package.numTargets=2
+package.showExtends=true
+package.showUses=true
+project.charset=UTF-8
+dependency1.from=Verleihstation
+dependency1.to=Fahrrad
+dependency1.type=UsesDependency
+target1.height=50
+target1.name=Verleihstation
+target1.type=ClassTarget
+target1.width=140
+target1.x=50
+target1.y=65
+target2.height=50
+target2.name=Fahrrad
+target2.type=ClassTarget
+target2.width=100
+target2.x=305
+target2.y=65
