@@ -19,8 +19,10 @@ public class Scenario {
             try { next.fail(); } catch (IllegalStateException expected) {}
             try { next.implicitFailure(); } catch (ArithmeticException expected) {}
             next.increase();
-            return next.number;
+            Counter alias = next;
+            return alias.read();
         }
+        int read() { return number; }
         void fail() { throw new IllegalStateException("expected"); }
         void implicitFailure() { int zero = 0; int result = 42 / zero; }
         @Override public boolean equals(Object other) { return other instanceof Counter; }

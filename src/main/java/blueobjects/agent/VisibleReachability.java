@@ -24,6 +24,6 @@ final class VisibleReachability {
             }
         }
         return nodes.stream().map(n -> new Node(n.id(), n.name(), n.type(), n.fields(),
-            n.methods(), reached.contains(n.id()))).toList();
+            n.methods(), reached.contains(n.id()), n.onBench())).toList();
     }
 }

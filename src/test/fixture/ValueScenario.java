@@ -4,7 +4,10 @@ import java.nio.file.*;
 public final class ValueScenario {
     static final class Piece {
         private final int value;
-        Piece(int value) { this.value = value; }
+        Piece(int value) {
+            this.value = value;
+            if (value < 0) throw new IllegalArgumentException("constructor failed");
+        }
         Piece inspect(Piece first, Piece second, long amount, double factor, String text,
                       Object absent, Object boxed, int tail, int omitted) {
             if (first != second || amount != 9_000_000_001L || factor != 2.5
@@ -62,6 +65,8 @@ public final class ValueScenario {
         waitFor("values-off");
         sender.receiver.nothing(51);
         sender.receiver.hold(1L, 2, 3, 4, 5, 6, 7, 8, new Piece(501));
+        __SHELLValues.createBenchObject();
+        try { new Piece(-1); } catch (IllegalArgumentException expected) {}
         signal("values-off-done");
         waitFor("values-on");
         sender.send();
@@ -72,5 +77,11 @@ public final class ValueScenario {
     private static void signal(String name) throws Exception { Files.createFile(Path.of(name)); }
     private static void waitFor(String name) throws Exception {
         while (!Files.exists(Path.of(name))) Thread.sleep(10);
+    }
+}
+
+final class __SHELLValues {
+    static void createBenchObject() {
+        ExecServer.addObject("scope","direktErzeugt",new ValueScenario.Piece(504));
     }
 }

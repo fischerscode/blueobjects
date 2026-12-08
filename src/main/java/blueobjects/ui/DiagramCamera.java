@@ -27,12 +27,6 @@ final class DiagramCamera {
         return new Point2D(world.getX()*scale+x,world.getY()*scale+y);
     }
 
-    Rectangle2D toScreen(Rectangle2D world) {
-        if (world == null) return null;
-        return new Rectangle2D(world.getMinX()*scale+x,world.getMinY()*scale+y,
-            world.getWidth()*scale,world.getHeight()*scale);
-    }
-
     void reset() {
         scale = targetScale = 1;
         x = targetX = 0;

@@ -1,12 +1,20 @@
 package blueobjects.agent;
 
 import org.objectweb.asm.*;
+import org.objectweb.asm.commons.CodeSizeEvaluator;
 import java.util.*;
 
 /** Source names and lexical lifetimes from the method's debug information. */
 record MethodVariables(List<String> parameterNames, List<Slot> slots) {
     record Slot(int index, String name, boolean parameter, int start, int end) {
-        boolean visibleAt(int label) { return start <= label && label < end; }
+        boolean visibleAt(int position) { return start <= position && position < end; }
+    }
+
+    // Both passes see the original instruction stream. Only equality and order of
+    // positions matter, so ASM's minimum encoded size is sufficient.
+    static final class Position extends CodeSizeEvaluator {
+        Position() { super(Opcodes.ASM9, null); }
+        void forwardTo(MethodVisitor visitor) { mv = visitor; }
     }
 
     static Map<String, MethodVariables> read(ClassReader reader) {
@@ -24,7 +32,8 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
                     parameterSlots[i] = index;
                     index += types[i].getSize();
                 }
-                return new MethodVisitor(Opcodes.ASM9) {
+                var position = new Position();
+                position.forwardTo(new MethodVisitor(Opcodes.ASM9) {
                     final Map<Label, Integer> labels = new IdentityHashMap<>();
                     final List<Slot> slots = new ArrayList<>();
                     int parameter;
@@ -35,7 +44,7 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
                     }
 
                     @Override public void visitLabel(Label label) {
-                        labels.put(label, labels.size());
+                        labels.put(label, position.getMinSize());
                     }
 
                     @Override public void visitLocalVariable(String name, String descriptor, String signature,
@@ -63,7 +72,8 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
                         }
                         methods.put(name + descriptor, new MethodVariables(List.of(names), List.copyOf(slots)));
                     }
-                };
+                });
+                return position;
             }
         }, ClassReader.EXPAND_FRAMES);
         return methods;
@@ -73,12 +83,17 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
         return type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY;
     }
 
-    List<Slot> visibleReferences(int label, List<Object> verifierLocals) {
+    Slot storedReference(int index, int position) {
+        for (Slot slot : slots) if (slot.index == index && slot.visibleAt(position)) return slot;
+        return null;
+    }
+
+    List<Slot> visibleReferences(int position, List<Object> verifierLocals) {
         Map<Integer, Slot> visible = new LinkedHashMap<>();
         for (Slot slot : slots) {
             // ASM represents initialized object/array types by names. A label denotes
             // an uninitialized value, which cannot be passed to a tracing hook.
-            if (slot.visibleAt(label) && slot.index < verifierLocals.size()
+            if (slot.visibleAt(position) && slot.index < verifierLocals.size()
                     && verifierLocals.get(slot.index) instanceof String) {
                 visible.putIfAbsent(slot.index, slot);
             }

@@ -35,15 +35,16 @@ Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
 
 - Objektkarten tragen die tatsächlichen Namen der BlueJ-Objektbank. Für intern entstandene Objekte werden stabile, typbezogene Namen wie `knoten1`, `knoten2` und `abschluss1` vergeben. Explizite Objektbanknamen haben Vorrang.
 - Attribute und String-/Primitive-Werte stehen direkt in der Karte. Objektbeziehungen erscheinen als gerichtete Kabel.
-- **Objekterzeugung:** Neue Objektkarten entstehen aus einem Plus-Symbol. Bei der Erzeugung aus einem anderen Objekt läuft ein kurzzeitiger Impuls vom Erzeuger zur neuen Karte. Das Plus im Kartenkopf kennzeichnet die Initialisierung; Konstruktoren werden nicht als vorübergehende Methoden dargestellt. Auch eine Konstruktorverkettung (`this(...)`/`super(...)`) erzeugt nur eine Karte.
+- **Objekterzeugung:** Beim Initialisieren zeigt ein kleiner Kreis für `this` auf die neue Karte. Erst nach erfolgreichem Abschluss zeigt eine violette Raute den Referenzwert des `new`-Ausdrucks. Bei der Zuweisung übernimmt der tatsächliche Speicherplatz den Pfeil. Das Objektbanksymbol erscheint beim Eintragen in BlueJ. Konstruktoraufrufe über `this(...)` oder `super(...)` gehören zur selben Karte.
 - Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
-- Ein blauer Punkt fließt bei Aufrufen zum Empfänger, ein grüner bei der Rückkehr. Bei eindeutiger Zielreferenz wird das passende Attributkabel genutzt, andernfalls eine direkte gestrichelte Verbindung.
-- Mit **Werte** stehen Parameter und Rückgabewerte als kleine Beschriftung am Punkt. Referenzen erscheinen als violette Pfeile zur jeweiligen Objektkarte. Der Tooltip der Beschriftung zeigt weitere erfasste Werte.
-- Gestrichelte Pfeile von einer Methodenreihe zeigen Objekte, die der Aufruf über Parameter oder lokale Variablen hält. Beim Zeigen auf die Reihe erscheinen die Variablennamen. Mehrere Variablen mit demselben Ziel teilen sich einen Pfeil.
+- Ein blauer Punkt fließt bei Aufrufen zum Empfänger, ein grüner bei der Rückkehr ohne sichtbaren Referenzwert. Ein beobachteter direkter Feldzugriff nutzt das Feldkabel. Für andere Aufrufe gibt es einen eigenen Weg.
+- Violette Pfeile während einer Übergabe zeigen auf die bereits vorhandenen Objektkarten. Beim Empfänger erscheint der Pfeil am Parameter. Vorhandene Bindungen bleiben sichtbar. **Werte** blendet zusätzlich kleine Beschriftungen für primitive Werte und Strings ein.
+- Gestrichelte Pfeile von einer laufenden Methode zeigen ihre Referenzparameter und lokalen Variablen. Wartende Methoden zeigen vor allem Pfeile, die sonst fehlende Bindungen sichtbar machen. Beim Zeigen auf die Methodenreihe erscheinen deren beobachtete Pfeile und Variablennamen. Mehrere Variablen mit demselben Ziel haben eigene Anschlusspunkte an einem gemeinsamen Pfeil.
 - **Folgen** schwenkt und zoomt sanft auf die beteiligten Objekte. Mit dem Mausrad oder den Zoomschaltflächen lässt sich der Ausschnitt manuell ändern. Den Hintergrund ziehen verschiebt die Ansicht. Die Prozent-Schaltfläche passt alle Karten ins Fenster ein.
 - Die **Pause** hält den Punkt und den beobachteten Programmablauf an einer instrumentierten Stelle an. Die Leertaste pausiert und setzt fort. Die Kamera lässt sich dabei manuell bedienen.
-- **Referenzänderungen:** Das alte Kabel wird gestrichelt und zieht sich zurück zum Anschluss; dann wächst das neue Kabel vom Attribut zum Zielobjekt. Auch vorübergehende Änderungen innerhalb genau einer Methode werden beobachtet und animiert.
+- **Referenzänderungen:** Beim Schreiben löst sich das alte Kabel vom Attribut. Der neue Pfeil zeigt sofort auf sein Ziel und wird als feste Verbindung hervorgehoben. Auch vorübergehende Änderungen innerhalb einer Methode werden beobachtet.
 - **Garbage Collection:** Karten ohne sichtbaren Pfad von der Objektbank, einem Methodenempfänger oder einer beobachteten Methodenreferenz werden grau und gestrichelt umrandet. Auch wartende Aufrufe zählen. Der **GC**-Button fordert die Garbage Collection in der Projekt-VM an.
+- **Kompilieren:** Sobald BlueJ den Projekt-Klassenlader ersetzt und die Objektbank leert, zeigt das Diagramm die neue Ausführung.
 - Am Kopf lassen sich Karten verschieben; das Raster-Symbol ordnet sie automatisch entlang der Objektbeziehungen an.
 - Der Tempo-Regler kontrolliert die tatsächliche Java-Ausführung. Bei `1×` dauert eine Animationsphase 750 ms. **Originaltempo** deaktiviert die Verzögerungen, lässt das Diagramm aber weiter aktualisieren. Schließen des Fensters beendet die Verzögerung sofort.
 
@@ -60,7 +61,7 @@ BlueJ JVM                                   Projekt-JVM
 ```
 
 - Die Erweiterung registriert den Agenten für zukünftige Projekt-VMs über BlueJs interne Argumentliste. Der Portable-Starter gibt die Argumente ausdrücklich mit. Ein dynamisches Attach ist nicht nötig; Schülerquellcode wird nicht verändert.
-- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, die erstmalige Konstruktorinitialisierung einer Instanz und direkte Zuweisungen an Referenzattribute in Projektklassen. Die zwei Methoden des BlueJ-internen Objektbank-Adapters `ExecServer`, die Objekte registrieren und entfernen, werden für die Namensübernahme ergänzt. Es werden keine Sperren der Objektbank ausgelesen.
+- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, Konstruktoren, den Ergebniswert von `new` sowie direkte Zuweisungen an Referenzattribute und lokale Referenzvariablen. Die BlueJ-Laufzeit `ExecServer` meldet die Registrierung, Entfernung und das Leeren der Objektbank beim Wechsel des Klassenladers.
 - Vor einer Referenzzuweisung liest der Agent bei geöffneter, verlangsamter Anzeige das alte Referenzziel; das Ereignis wird erst nach erfolgreichem Schreiben erzeugt. Strings sind dabei Werte, keine Objekte im Diagramm.
 - Die Identitätsregistrierung und die zusätzlichen Objektbank-Zuordnungen verwenden schwache Referenzen. Das Diagramm hält Objekte nicht am Leben. Nach dem Garbage Collector verschwinden Knoten und ihre Verbindungen aus dem Diagramm.
 - Beide VMs tauschen nur lokale, atomisch geschriebene Dateien aus. Pro Ereignis wartet der User-Thread auf die Animationsbestätigung. Heartbeats und Zeitlimits verhindern unbegrenztes Warten auf ein geschlossenes Fenster. Die reguläre Installation nutzt `~/.blueobjects/`, die Portable-Version ihren eigenen temporären Laufzeitordner.
@@ -69,10 +70,10 @@ BlueJ JVM                                   Projekt-JVM
 
 - Kompiliert für BlueJ 6.0.1 und Java 21. Die ursprüngliche portable Variante wurde auf Windows mit verbundener Projekt-VM gestartet.
 - Maximal 60 Objekte, 20 Felder und 40 deklarierte Methoden pro Objekt pro Frame. Bibliotheksobjekte und Arrays erscheinen als Typ bzw. Länge, nicht als vollständige Diagrammobjekte.
-- Die Aufrufereignisse kommen aus der echten Ausführung. Der Weg über ein Attribut wird anhand der aktuellen Objektbeziehungen abgeleitet; bei echten Aliasen oder lokalen Variablen ist das im Quellcode verwendete Attribut nicht allgemein beweisbar.
+- Direkte parameterlose Aufrufe über `this.feld` können entlang des beobachteten Feldkabels dargestellt werden. Ein Aufruf über eine lokale Kopie erhält seinen eigenen Weg zur Zielmethode.
 - Wertpakete gibt es in den Animationsstufen für instrumentierte Aufrufe, Rückgaben und den zuerst beobachteten Konstruktorrumpf. **Originaltempo** erzeugt keine Wertpakete. Bibliotheksreferenzen erhalten eine Identitätsmarke, aber keine eigene Objektkarte.
 - Direkte Attributzuweisungen sind animiert. Referenzänderungen über nicht instrumentierte Bibliotheken, Reflection oder Arrays erscheinen in regulären Momentaufnahmen, ohne eigene Zuweisungsanimation.
-- Grau zeigt fehlende Erreichbarkeit im **sichtbaren** Objektgraphen. Der Agent liest Referenzvariablen an Aufruf- und Referenzzuweisungsgrenzen. Lokale Variablen benötigen Debug-Informationen. Statische Felder, Bibliotheken und der BlueJ-Debugger können weitere Referenzen halten. Die Karte verschwindet, sobald die schwache Referenz gelöscht ist.
+- Grau zeigt fehlende Erreichbarkeit im **sichtbaren** Objektgraphen. Für lokale Variablen werden Debug-Informationen benötigt. Statische Felder, Bibliotheken und der BlueJ-Debugger können weitere Referenzen halten. Bei einer Freigabe durch die JVM verschwindet die Karte.
 - Verzögert wird an Methoden- und Referenzzuweisungsgrenzen, nicht nach jeder Anweisung. Beobachtung kann das Timing zeitkritischen nebenläufigen Codes beeinflussen. Konstruktoren werden erst nach der Initialisierung des Empfängers instrumentiert.
 
 ## Build

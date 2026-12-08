@@ -13,7 +13,9 @@
 | `vorneEntfernen()` | Der Pfeil der Liste wechselt zum nächsten Knoten. |
 | `beispielFuellen()` | Die Ausgangsliste wird wieder aufgebaut. |
 
-Gestrichelte Pfeile an den Methodenreihen zeigen, welche Objekte ein Aufruf über Parameter oder lokale Variablen hält. Zeige auf die Methodenreihe, um die Variablennamen zu sehen.
+Bei `vorneEinfuegen(5)` bleibt der alte Kopf sichtbar. Der Konstruktor erhält eine Kopie dieser Referenz und speichert sie in `nachfolger`. Die violette Raute zeigt dann das Ergebnis von `new`, bis `erstes` die Referenz auf den neuen Knoten übernimmt. Die Referenzpfeile sind auch bei ausgeschaltetem **Werte** sichtbar.
+
+Gestrichelte Pfeile an Methoden zeigen Parameter und lokale Variablen. Zeige auf eine Methodenreihe, um deren Variablennamen und weitere Pfeile zu sehen. Wenn BlueJ beim Übersetzen die Objektbank leert, leert sich auch die bisherige Ansicht.
 
 **Folgen** bewegt die Kamera mit der Aktion. Mit dem Mausrad, **+** und **−** lässt sich zoomen. Ziehen am freien Hintergrund verschiebt den Ausschnitt. Die Prozent-Schaltfläche zeigt wieder alle Karten. **Folgen** kann nach manueller Navigation erneut eingeschaltet werden.
 

@@ -17,11 +17,15 @@ public final class Wire {
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
     public static final int MAX_FRAME_REFERENCES = 256;
-    public static final int VERSION = 8;
+    public static final int VERSION = 9;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
-                       boolean visiblyReachable) {}
+                       boolean visiblyReachable, boolean onBench) {
+        public Node(long id, String name, String type, List<Field> fields, List<String> methods, boolean visiblyReachable) {
+            this(id, name, type, fields, methods, visiblyReachable, false);
+        }
+    }
     public record MethodReference(String name, long target, boolean parameter) {}
     public record Activity(long thread, long object, String method, boolean running, List<MethodReference> references) {
         public Activity(long thread, long object, String method, boolean running) {
@@ -33,10 +37,17 @@ public final class Wire {
         public static final Transfer EMPTY = new Transfer(List.of(), 0);
         public boolean isEmpty() { return values.isEmpty(); }
     }
-    public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE, CREATE, CONSTRUCTOR_EXIT }
+    public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE, CREATE, CONSTRUCTOR_EXIT, NEW_RESULT, LOCAL_WRITE }
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                         long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
-                        String gcCompleted, Transfer transfer) {}
+                        String gcCompleted, Transfer transfer, long thread, long resultReference) {
+        public Frame(long sequence, Kind kind, long from, long to, String method, String caller,
+                     long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
+                     String gcCompleted, Transfer transfer) {
+            this(sequence, kind, from, to, method, caller, previousTarget, field, duration, nodes, activities,
+                gcCompleted, transfer, 0, 0);
+        }
+    }
     public record Control(String client, long acknowledged, long heartbeat, int delay, String gcRequest, boolean showValues, boolean paused) {
         public boolean live() {
             long age = System.currentTimeMillis() - heartbeat;
@@ -102,9 +113,11 @@ public final class Wire {
         write(path, out -> {
             out.writeInt(VERSION); out.writeLong(f.sequence); out.writeByte(f.kind.ordinal());
             out.writeLong(f.from); out.writeLong(f.to); out.writeUTF(f.method); out.writeUTF(f.caller); out.writeLong(f.previousTarget); out.writeUTF(f.field); out.writeInt(f.duration);
+            out.writeLong(f.thread); out.writeLong(f.resultReference);
             out.writeInt(f.nodes.size());
             for (Node node : f.nodes) {
-                out.writeLong(node.id); out.writeUTF(node.name); out.writeUTF(node.type); out.writeBoolean(node.visiblyReachable); out.writeInt(node.fields.size());
+                out.writeLong(node.id); out.writeUTF(node.name); out.writeUTF(node.type);
+                out.writeBoolean(node.visiblyReachable); out.writeBoolean(node.onBench); out.writeInt(node.fields.size());
                 for (Field field : node.fields) {
                     out.writeUTF(field.key); out.writeUTF(field.name); out.writeUTF(field.value); out.writeLong(field.target);
                 }
@@ -138,18 +151,19 @@ public final class Wire {
             long from = in.readLong(), to = in.readLong();
             String method = in.readUTF(), caller = in.readUTF();
             long previousTarget = in.readLong(); String field = in.readUTF(); int duration = in.readInt();
+            long threadId = in.readLong(), resultReference = in.readLong();
             if (duration < 0 || duration > MAX_DELAY) throw new IOException("Invalid event duration");
             List<Node> nodes = new ArrayList<>();
             for (int n = count(in, MAX_OBJECTS); n > 0; n--) {
                 long id = in.readLong(); String name = in.readUTF(), type = in.readUTF();
-                boolean visiblyReachable = in.readBoolean();
+                boolean visiblyReachable = in.readBoolean(), onBench = in.readBoolean();
                 List<Field> fields = new ArrayList<>();
                 for (int m = count(in, MAX_FIELDS); m > 0; m--) {
                     fields.add(new Field(in.readUTF(), in.readUTF(), in.readUTF(), in.readLong()));
                 }
                 List<String> methods = new ArrayList<>();
                 for (int m = count(in, MAX_METHODS); m > 0; m--) methods.add(in.readUTF());
-                nodes.add(new Node(id, name, type, List.copyOf(fields), List.copyOf(methods), visiblyReachable));
+                nodes.add(new Node(id, name, type, List.copyOf(fields), List.copyOf(methods), visiblyReachable, onBench));
             }
             List<Activity> activities = new ArrayList<>();
             for (int n = count(in, 1000); n > 0; n--) {
@@ -168,7 +182,8 @@ public final class Wire {
             for (int n = count(in, MAX_TRANSFER_VALUES); n > 0; n--)
                 values.add(new TransferValue(in.readUTF(), in.readUTF(), in.readLong()));
             return new Frame(seq, Kind.values()[kind], from, to, method, caller, previousTarget, field, duration,
-                List.copyOf(nodes), List.copyOf(activities), gcCompleted, new Transfer(List.copyOf(values), omitted));
+                List.copyOf(nodes), List.copyOf(activities), gcCompleted, new Transfer(List.copyOf(values), omitted),
+                threadId, resultReference);
         }
     }
 

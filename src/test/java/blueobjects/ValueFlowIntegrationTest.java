@@ -83,6 +83,10 @@ public final class ValueFlowIntegrationTest {
         long target = piece(entry,501).id();
         check(piece(entry,501).visiblyReachable() && references(entry,"hold").contains(new MethodReference("target",target,true)),
             "A parameter beyond the value display limit must keep its object reachable");
+        Frame copy = frames.stream().filter(f -> f.kind()==Kind.LOCAL_WRITE && f.to()==target && f.field().equals("held"))
+            .findFirst().orElseThrow();
+        check(references(copy,"hold").containsAll(List.of(new MethodReference("held",target,false),
+            new MethodReference("target",target,true))), "Storing a copy must show both holders of one object");
         List<Frame> echoes = frames.stream().filter(f -> f.kind()==Kind.ENTER && method(f,"echo")).toList();
         Frame echo = echoes.getFirst();
         check(references(echo,"hold").equals(List.of(new MethodReference("held",target,false))),
@@ -98,11 +102,23 @@ public final class ValueFlowIntegrationTest {
             && !piece(afterScope,502).visiblyReachable(),"Leaving the scope must release its visible root");
         Frame returning = find(frames,Kind.EXIT,"fresh");
         long returned = piece(returning,503).id();
-        check(piece(returning,503).visiblyReachable(),"A reference being returned stays reachable with values disabled");
+        check(piece(returning,503).visiblyReachable() && returning.resultReference()==returned,
+            "A reference being returned has a visible expression value with values disabled");
         Frame received = echoes.getLast();
         check(piece(received,503).visiblyReachable()
             && references(received,"hold").contains(new MethodReference("returned",returned,false)),
             "The returned reference must remain reachable through the receiving variable");
+        Frame direct = frames.stream().filter(f -> f.kind()==Kind.NEW_RESULT
+            && f.nodes().stream().anyMatch(n -> n.id()==f.resultReference() && n.fields().stream()
+                .anyMatch(field -> field.name().equals("value") && field.value().equals("504"))))
+            .findFirst().orElseThrow();
+        check(!piece(direct,504).onBench() && direct.activities().stream().noneMatch(a -> a.method().contains("__SHELL")),
+            "The BlueJ shell can produce a new value before it enters the object bench");
+        Frame failed = frames.stream().filter(f -> f.kind()==Kind.CONSTRUCTOR_EXIT && f.nodes().stream()
+            .anyMatch(n -> n.id()==f.from() && n.fields().stream().anyMatch(field -> field.value().equals("-1"))))
+            .findFirst().orElseThrow();
+        check(frames.stream().noneMatch(f -> f.resultReference()==failed.from()),
+            "A failed constructor must never expose an expression result");
     }
 
     private static Node piece(Frame frame, int value) {

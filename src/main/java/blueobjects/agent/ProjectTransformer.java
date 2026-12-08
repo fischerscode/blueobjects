@@ -18,8 +18,13 @@ final class ProjectTransformer implements ClassFileTransformer {
     private static final Type OBJECT = Type.getType(Object.class);
     private static final Method ENTER = new Method("enter", "(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;I)V");
     private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;)V");
-    private static final Method EXIT = new Method("exit", "(Z)V");
+    private static final Method EXIT = new Method("exit", "()V");
     private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;Z)V");
+    private static final Method NEW_RESULT = new Method("newResult", "(Ljava/lang/Object;)V");
+    private static final Method DISCARD_RESULT = new Method("discardResult", "(Ljava/lang/Object;)V");
+    private static final Method LOCAL_WRITE = new Method("localWritten", "(Ljava/lang/Object;Ljava/lang/String;Z)V");
+    private static final Method CALL_FROM_FIELD = new Method("callFromField",
+        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V");
     private static final Method BEFORE_REFERENCE = new Method("beforeReferenceWrite", "(Ljava/lang/Object;Ljava/lang/String;)J");
     private static final Method REFERENCE = new Method("referenceWritten", "(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
     private final Path project;
@@ -48,11 +53,11 @@ final class ProjectTransformer implements ClassFileTransformer {
         if ("bluej/runtime/ExecServer".equals(name) && loader == ClassLoader.getSystemClassLoader()) {
             return instrumentObjectBench(original);
         }
-        if (name == null || loader == null || name.startsWith("blueobjects/")
-            || name.substring(name.lastIndexOf('/') + 1).startsWith("__SHELL")
-            || !belongsTo(project, domain)) return null;
+        if (name == null || loader == null || name.startsWith("blueobjects/") || !belongsTo(project, domain)) return null;
         try {
             ClassReader reader = new ClassReader(original);
+            if (name.substring(name.lastIndexOf('/') + 1).startsWith("__SHELL"))
+                return instrumentShellResults(reader, name);
             var variables = MethodVariables.read(reader);
             // Preserve existing stack-map frames. The new exception handler uses no locals.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
@@ -69,10 +74,12 @@ final class ProjectTransformer implements ClassFileTransformer {
                     String names = String.join("|", methodVariables.parameterNames());
                     // The analyzer sees the original instructions and slot numbers.
                     var analyzer = new MethodAnalyzer(name, access, method, descriptor);
+                    var position = new MethodVariables.Position();
                     AdviceAdapter advice = new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
                         private final Label start = new Label(), end = new Label(), handler = new Label();
                         private boolean entered;
-                        private int label = -1;
+                        private int thisAt = -1, fieldAt = -1;
+                        private String receiverField;
                         @Override protected void onMethodEnter() {
                             push(Type.getObjectType(name));
                             if ((access & Opcodes.ACC_STATIC) != 0) visitInsn(ACONST_NULL);
@@ -103,15 +110,38 @@ final class ProjectTransformer implements ClassFileTransformer {
                             mark(start);
                             entered = true;
                         }
-                        @Override public void visitLabel(Label original) {
-                            label++;
-                            super.visitLabel(original);
+                        @Override public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+                            // A control-flow merge can change where the receiver came from.
+                            thisAt = fieldAt = -1;
+                            super.visitFrame(type, numLocal, local, numStack, stack);
                         }
-                        private void sampleLocals() {
+                        @Override public void visitVarInsn(int opcode, int index) {
+                            int after = position.getMinSize();
+                            if (opcode == ALOAD && index == 0 && (access & Opcodes.ACC_STATIC) == 0) thisAt = after;
+                            Object value = analyzer.stack == null || analyzer.stack.isEmpty() ? null : analyzer.stack.getLast();
+                            var slot = entered && opcode == ASTORE && (value instanceof String || value == Opcodes.NULL)
+                                ? methodVariables.storedReference(index, after) : null;
+                            super.visitVarInsn(opcode, index);
+                            if (slot != null) {
+                                super.visitVarInsn(ALOAD, index);
+                                push(slot.name());
+                                push(slot.parameter());
+                                invokeStatic(TRACE, LOCAL_WRITE);
+                            }
+                        }
+                        @Override public void visitInsn(int opcode) {
+                            if (entered && opcode == POP && analyzer.stack != null && !analyzer.stack.isEmpty()
+                                    && analyzer.stack.getLast() instanceof String) {
+                                dup();
+                                invokeStatic(TRACE, DISCARD_RESULT);
+                            }
+                            super.visitInsn(opcode);
+                        }
+                        private void sampleLocals(int instructionSize) {
                             if (!entered || analyzer.locals == null
                                 || (method.equals("<init>") && !analyzer.locals.isEmpty()
                                     && analyzer.locals.getFirst() == Opcodes.UNINITIALIZED_THIS)) return;
-                            var slots = methodVariables.visibleReferences(label, analyzer.locals);
+                            var slots = methodVariables.visibleReferences(position.getMinSize()-instructionSize, analyzer.locals);
                             if (slots.isEmpty()) visitInsn(ACONST_NULL);
                             else {
                                 push(slots.size());
@@ -129,21 +159,41 @@ final class ProjectTransformer implements ClassFileTransformer {
                         }
                         @Override public void visitMethodInsn(int opcode, String owner, String method, String descriptor,
                                                               boolean isInterface) {
-                            sampleLocals();
+                            boolean newResult = entered && retainsNewValue(analyzer.stack, opcode, method, descriptor);
+                            int size = opcode == INVOKEINTERFACE ? 5 : 3;
+                            sampleLocals(size);
+                            if (entered && fieldAt >= 0 && fieldAt + size == position.getMinSize()
+                                    && (opcode == INVOKEVIRTUAL || opcode == INVOKEINTERFACE)
+                                    && Type.getArgumentTypes(descriptor).length == 0) {
+                                dup(); // The actual invocation receiver remains on the stack.
+                                loadThis();
+                                push(receiverField);
+                                push(method + "()");
+                                invokeStatic(TRACE, CALL_FROM_FIELD);
+                            }
                             super.visitMethodInsn(opcode, owner, method, descriptor, isInterface);
+                            if (newResult) {
+                                dup();
+                                invokeStatic(TRACE, NEW_RESULT);
+                            }
                         }
                         @Override public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap,
                                                                      Object... arguments) {
-                            sampleLocals();
+                            sampleLocals(5);
                             super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
                         }
                         @Override public void visitFieldInsn(int opcode, String owner, String field, String type) {
+                            if (opcode == GETFIELD && thisAt >= 0 && thisAt + 3 == position.getMinSize()
+                                    && (type.startsWith("L") || type.startsWith("["))) {
+                                fieldAt = position.getMinSize();
+                                receiverField = owner.replace('/', '.') + "." + field;
+                            }
                             // Capture the old identity before the write, and report only after
                             // success. Keeping values on the operand stack preserves user locals
                             // and stack maps, including exception handlers and constructors.
                             if (entered && opcode == PUTFIELD && (type.startsWith("L") || type.startsWith("["))
                                 && !type.equals("Ljava/lang/String;")) {
-                                sampleLocals();
+                                sampleLocals(3);
                                 String key = owner.replace('/', '.') + "." + field;
                                 super.visitInsn(DUP2);
                                 super.visitInsn(POP);
@@ -162,7 +212,6 @@ final class ProjectTransformer implements ClassFileTransformer {
                         @Override protected void onMethodExit(int opcode) {
                             if (opcode == ATHROW) return; // the catch-all below keeps the stack balanced
                             if (opcode == RETURN) {
-                                push(true);
                                 invokeStatic(TRACE, EXIT);
                                 return;
                             }
@@ -181,7 +230,6 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 mark(handler);
                                 visitFrame(F_NEW, 0, new Object[0], 1,
                                     new Object[]{"java/lang/Throwable"});
-                                push(false);
                                 invokeStatic(TRACE, EXIT);
                                 mv.visitInsn(ATHROW);
                             }
@@ -189,7 +237,8 @@ final class ProjectTransformer implements ClassFileTransformer {
                         }
                     };
                     analyzer.instrumentWith(advice);
-                    return analyzer;
+                    position.forwardTo(analyzer);
+                    return position;
                 }
             }, ClassReader.EXPAND_FRAMES);
             return writer.toByteArray();
@@ -201,6 +250,41 @@ final class ProjectTransformer implements ClassFileTransformer {
 
     private static boolean primitive(Type type) {
         return type.getSort() >= Type.BOOLEAN && type.getSort() <= Type.DOUBLE;
+    }
+
+    private static boolean retainsNewValue(java.util.List<Object> stack, int opcode, String method, String descriptor) {
+        if (opcode != Opcodes.INVOKESPECIAL || !method.equals("<init>") || stack == null) return false;
+        int receiver = stack.size() - (Type.getArgumentsAndReturnSizes(descriptor) >> 2);
+        // NEW/DUP leave two copies of the uninitialized identity. After the
+        // call returns, the retained, initialized copy is the expression value.
+        // this()/super() use UNINITIALIZED_THIS and leave no expression value.
+        return receiver > 0 && stack.get(receiver) instanceof Label
+            && stack.get(receiver - 1) == stack.get(receiver);
+    }
+
+    private byte[] instrumentShellResults(ClassReader reader, String owner) {
+        ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
+        reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+            @Override public MethodVisitor visitMethod(int access, String name, String descriptor, String signature,
+                                                        String[] exceptions) {
+                MethodVisitor output = super.visitMethod(access, name, descriptor, signature, exceptions);
+                // BlueJ's evaluation shells do not contribute methods to the diagram.
+                // Their completed new expressions can still pass a value to the bench.
+                return new AnalyzerAdapter(Opcodes.ASM9, owner, access, name, descriptor, output) {
+                    @Override public void visitMethodInsn(int opcode, String owner, String method, String descriptor,
+                                                          boolean isInterface) {
+                        boolean newResult = retainsNewValue(stack, opcode, method, descriptor);
+                        super.visitMethodInsn(opcode, owner, method, descriptor, isInterface);
+                        if (newResult) {
+                            output.visitInsn(Opcodes.DUP);
+                            output.visitMethodInsn(Opcodes.INVOKESTATIC, TRACE.getInternalName(), NEW_RESULT.getName(),
+                                NEW_RESULT.getDescriptor(), false);
+                        }
+                    }
+                };
+            }
+        }, ClassReader.EXPAND_FRAMES);
+        return writer.toByteArray();
     }
 
     private byte[] instrumentObjectBench(byte[] original) {

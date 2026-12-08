@@ -29,6 +29,7 @@ public class AgentIntegrationTest {
             Node b = initial.nodes().stream().filter(n -> n.type().equals("Scenario$Child")).findFirst().orElseThrow();
             check(a.id() != b.id(), "IDs must use identity, not equals()");
             check(a.visiblyReachable() && b.visiblyReachable(), "Bench root and its descendant should be reachable");
+            check(a.onBench() && !b.onBench(), "Only registered bench objects may show a bench anchor");
             check(b.name().equals("child1"), "Code-created objects should be named by class");
             check(a.methods().stream().anyMatch(m -> m.endsWith(".forward()")), "Inactive methods should be listed");
             check(a.fields().stream().anyMatch(f -> f.name().equals("label") && f.target()==0
@@ -60,6 +61,7 @@ public class AgentIntegrationTest {
             control(session, seq, 180);
             boolean transfer = false, back = false, exceptionExit = false, implicitExit = false;
             List<Frame> rewires = new ArrayList<>(), entries = new ArrayList<>(), creationEvents = new ArrayList<>();
+            List<Frame> constructionResults = new ArrayList<>();
             if (first.kind() == Kind.REWIRE) rewires.add(first);
             long deadline = System.nanoTime() + 10_000_000_000L;
             while (!Files.exists(project.resolve("done")) && System.nanoTime() < deadline) {
@@ -67,6 +69,7 @@ public class AgentIntegrationTest {
                 if (f.kind() == Kind.REWIRE && f.from() == a.id()) rewires.add(f);
                 if (f.kind() == Kind.ENTER) entries.add(f);
                 if (f.kind() == Kind.CREATE || f.kind() == Kind.CONSTRUCTOR_EXIT) creationEvents.add(f);
+                if (f.kind() == Kind.NEW_RESULT) constructionResults.add(f);
                 if (f.kind()==Kind.ENTER || f.kind()==Kind.EXIT)
                     check(!MethodNames.isConstructor(f.method()), "Constructor is not an ordinary method event");
                 if (f.kind() == Kind.ENTER && f.from() == a.id() && f.to() == b.id()) {
@@ -79,6 +82,10 @@ public class AgentIntegrationTest {
                 seq = f.sequence(); control(session, seq, 180);
             }
             check(transfer && back && exceptionExit && implicitExit, "Missing call, return or exception-unwind event");
+            check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".increase()")
+                    && f.field().endsWith(".next")), "A verified direct field access should carry the call");
+            check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".read()")
+                    && f.field().isEmpty()), "A call via a local alias must not claim it read a field");
             check(rewires.size()==3, "Expected exactly three reference updates, got " + rewires.size());
             long replacement = rewires.get(0).to();
             check(rewires.get(0).previousTarget()==b.id() && replacement!=0 && replacement!=b.id()
@@ -90,6 +97,11 @@ public class AgentIntegrationTest {
             check(births.size()==1 && births.get(0).from()==a.id() && births.get(0).caller().endsWith(".makeReplacement()"),
                 "Creation of a subclass with this/super chaining must be one event from its creator");
             check(node(births.get(0), replacement).visiblyReachable(), "Object under construction is rooted");
+            List<Frame> results = constructionResults.stream().filter(f -> f.resultReference()==replacement).toList();
+            check(results.size()==1 && results.getFirst().method().endsWith(".makeReplacement()")
+                    && results.getFirst().sequence() > creationEvents.stream().filter(f -> f.kind()==Kind.CONSTRUCTOR_EXIT
+                        && f.from()==replacement).mapToLong(Frame::sequence).max().orElseThrow(),
+                "Only the completed new expression exposes a result after the whole constructor chain");
             check(creationEvents.stream().anyMatch(f -> f.kind()==Kind.CONSTRUCTOR_EXIT && f.from()==replacement
                 && node(f,replacement).fields().stream().anyMatch(field -> field.name().equals("number") && field.value().equals("30"))),
                 "Constructor exit should refresh initialized attributes");
