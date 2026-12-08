@@ -16,13 +16,13 @@ import blueobjects.protocol.Wire;
 final class ProjectTransformer implements ClassFileTransformer {
     private static final Type TRACE = Type.getType(RuntimeTrace.class);
     private static final Type OBJECT = Type.getType(Object.class);
-    private static final Method ENTER = new Method("enter", "(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;I)V");
-    private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;)V");
-    private static final Method EXIT = new Method("exit", "()V");
-    private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;Z)V");
+    private static final Method ENTER = new Method("enter", "(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;ILjava/lang/String;I)V");
+    private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;I)V");
+    private static final Method EXIT = new Method("exit", "(I)V");
+    private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;ZI)V");
     private static final Method NEW_RESULT = new Method("newResult", "(Ljava/lang/Object;)V");
     private static final Method DISCARD_RESULT = new Method("discardResult", "(Ljava/lang/Object;)V");
-    private static final Method LOCAL_WRITE = new Method("localWritten", "(Ljava/lang/Object;Ljava/lang/String;Z)V");
+    private static final Method LOCAL_WRITE = new Method("localWritten", "(Ljava/lang/Object;Ljava/lang/String;ZI)V");
     private static final Method READ_REFERENCE = new Method("readReference",
         "(Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/String;)V");
     private static final Method INVOKE_WITH_ORIGINS = new Method("invokeWithOrigins",
@@ -65,6 +65,13 @@ final class ProjectTransformer implements ClassFileTransformer {
             // Preserve existing stack-map frames. The new exception handler uses no locals.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
+                private String sourceFile = "";
+
+                @Override public void visitSource(String source, String debug) {
+                    if (source != null) sourceFile = source;
+                    super.visitSource(source, debug);
+                }
+
                 @Override
                 public MethodVisitor visitMethod(int access, String method, String descriptor,
                                                  String signature, String[] exceptions) {
@@ -82,6 +89,13 @@ final class ProjectTransformer implements ClassFileTransformer {
                     AdviceAdapter advice = new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
                         private final Label start = new Label(), end = new Label(), handler = new Label();
                         private boolean entered;
+                        private int sourceLine;
+
+                        @Override public void visitLineNumber(int line, Label at) {
+                            sourceLine = line;
+                            super.visitLineNumber(line, at);
+                        }
+
                         @Override protected void onMethodEnter() {
                             push(Type.getObjectType(name));
                             if ((access & Opcodes.ACC_STATIC) != 0) visitInsn(ACONST_NULL);
@@ -108,6 +122,8 @@ final class ProjectTransformer implements ClassFileTransformer {
                             }
                             push(names);
                             push(primitiveMask);
+                            push(sourceFile);
+                            push(sourceLine != 0 ? sourceLine : methodVariables.firstLine());
                             invokeStatic(TRACE, ENTER);
                             mark(start);
                             entered = true;
@@ -122,6 +138,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 super.visitVarInsn(ALOAD, index);
                                 push(slot.name());
                                 push(slot.parameter());
+                                push(sourceLine);
                                 invokeStatic(TRACE, LOCAL_WRITE);
                             }
                             if (entered && opcode == ALOAD && sites.reads().contains(after)) recordLocalRead(index, after);
@@ -166,6 +183,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                             }
                             push(slots.stream().map(slot -> (slot.parameter() ? "p" : "l") + slot.name())
                                 .collect(Collectors.joining("|")));
+                            push(sourceLine);
                             invokeStatic(TRACE, LOCALS);
                         }
                         @Override public void visitMethodInsn(int opcode, String owner, String method, String descriptor,
@@ -228,6 +246,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                         @Override protected void onMethodExit(int opcode) {
                             if (opcode == ATHROW) return; // the catch-all below keeps the stack balanced
                             if (opcode == RETURN) {
+                                push(sourceLine);
                                 invokeStatic(TRACE, EXIT);
                                 return;
                             }
@@ -236,6 +255,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                             boolean primitive = primitive(returnType);
                             if (primitive) valueOf(returnType);
                             push(primitive);
+                            push(sourceLine);
                             invokeStatic(TRACE, EXIT_VALUE);
                         }
                         @Override public void visitMaxs(int maxStack, int maxLocals) {
@@ -246,6 +266,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 mark(handler);
                                 visitFrame(F_NEW, 0, new Object[0], 1,
                                     new Object[]{"java/lang/Throwable"});
+                                push(0);
                                 invokeStatic(TRACE, EXIT);
                                 mv.visitInsn(ATHROW);
                             }

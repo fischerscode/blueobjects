@@ -44,13 +44,14 @@ public final class BlueObjectsExtension extends Extension {
 
     private void open(BPackage pkg) {
         try {
-            Path project = pkg.getProject().getDir().toPath().toRealPath();
+            BProject bluejProject = pkg.getProject();
+            Path project = bluejProject.getDir().toPath().toRealPath();
             DiagramWindow old = windows.get(project);
             if (old != null && old.isShowing()) {
                 old.focus();
                 return;
             }
-            DiagramWindow window = new DiagramWindow(project, pkg.getWindow(), () -> windows.remove(project));
+            DiagramWindow window = new DiagramWindow(project, pkg.getWindow(), bluejProject, () -> windows.remove(project));
             windows.put(project, window);
             window.show();
         } catch (Exception e) {

@@ -5,7 +5,7 @@ import org.objectweb.asm.commons.CodeSizeEvaluator;
 import java.util.*;
 
 /** Source names and lexical lifetimes from the method's debug information. */
-record MethodVariables(List<String> parameterNames, List<Slot> slots) {
+record MethodVariables(List<String> parameterNames, List<Slot> slots, int firstLine) {
     record Slot(int index, String name, boolean parameter, int start, int end) {
         boolean visibleAt(int position) { return start <= position && position < end; }
     }
@@ -37,6 +37,7 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
                     final Map<Label, Integer> labels = new IdentityHashMap<>();
                     final List<Slot> slots = new ArrayList<>();
                     int parameter;
+                    int firstLine;
 
                     @Override public void visitParameter(String name, int access) {
                         if (parameter < names.length) names[parameter] = name;
@@ -45,6 +46,10 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
 
                     @Override public void visitLabel(Label label) {
                         labels.put(label, position.getMinSize());
+                    }
+
+                    @Override public void visitLineNumber(int line, Label start) {
+                        if (firstLine == 0) firstLine = line;
                     }
 
                     @Override public void visitLocalVariable(String name, String descriptor, String signature,
@@ -70,7 +75,7 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots) {
                                 slots.add(new Slot(parameterSlots[i], names[i], true, -1, Integer.MAX_VALUE));
                             }
                         }
-                        methods.put(name + descriptor, new MethodVariables(List.of(names), List.copyOf(slots)));
+                        methods.put(name + descriptor, new MethodVariables(List.of(names), List.copyOf(slots), firstLine));
                     }
                 });
                 return position;

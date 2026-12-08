@@ -54,18 +54,27 @@ public final class RuntimeTrace {
     private boolean published;
     private String completedGc = "";
     private static final class Call {
-        static Call ignored() { return new Call(0, "", List.of()); }
+        static Call ignored() { return new Call(0, "", List.of(), "", "", 0); }
         final long object;
         final String method;
+        final String owner, sourceFile;
+        int line;
         List<MethodReference> references;
         long returned;
         Map<Integer, ReadReference> reads;
         Invocation nextInvocation;
 
-        Call(long object, String method, List<MethodReference> references) {
+        Call(long object, String method, List<MethodReference> references, String owner, String sourceFile, int line) {
             this.object = object;
             this.method = method;
             this.references = references;
+            this.owner = owner;
+            this.sourceFile = sourceFile;
+            this.line = line;
+        }
+
+        SourcePosition position(int line) {
+            return line > 0 && !sourceFile.isEmpty() ? new SourcePosition(owner,sourceFile,line) : null;
         }
     }
     private record ReadReference(long target, Binding binding) {}
@@ -99,41 +108,42 @@ public final class RuntimeTrace {
 
     private RuntimeTrace(Path project, Path dir) { this.project = project; this.dir = dir; }
 
-    public static void enter(Class<?> owner, Object receiver, String method, Object[] arguments, String names, int primitiveMask) {
+    public static void enter(Class<?> owner, Object receiver, String method, Object[] arguments, String names,
+                             int primitiveMask, String sourceFile, int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
             try {
                 RawTransfer transfer = arguments != null && runtime.capturesValues()
                     ? new RawTransfer(Arrays.copyOf(arguments, Math.min(arguments.length, Wire.MAX_TRANSFER_VALUES)),
                         names, primitiveMask, arguments.length) : null;
-                runtime.enterMethod(owner, receiver, method, arguments, names, transfer);
+                runtime.enterMethod(owner, receiver, method, arguments, names, transfer, sourceFile, line);
             } catch (RuntimeException | LinkageError ignored) {}
         }
     }
 
-    public static void locals(Object[] values, String names) {
+    public static void locals(Object[] values, String names, int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
-            try { runtime.updateLocals(values, names); }
+            try { runtime.updateLocals(values, names, line); }
             catch (RuntimeException | LinkageError ignored) {}
         }
     }
 
-    public static void exit() {
+    public static void exit(int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
-            try { runtime.exitMethod(null, null); }
+            try { runtime.exitMethod(null, null, line); }
             catch (RuntimeException | LinkageError ignored) {}
         }
     }
 
-    public static void exitValue(Object value, boolean primitive) {
+    public static void exitValue(Object value, boolean primitive, int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
             try {
                 RawTransfer transfer = runtime.capturesValues()
                     ? new RawTransfer(new Object[]{value}, "", primitive ? 1 : 0, 1) : null;
-                runtime.exitMethod(transfer, primitive ? null : value);
+                runtime.exitMethod(transfer, primitive ? null : value, line);
             } catch (RuntimeException | LinkageError ignored) {}
         }
     }
@@ -158,10 +168,10 @@ public final class RuntimeTrace {
         } finally { runtime.lock.unlock(); }
     }
 
-    public static void localWritten(Object value, String name, boolean parameter) {
+    public static void localWritten(Object value, String name, boolean parameter, int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
-            try { runtime.recordLocalWrite(value, name, parameter); }
+            try { runtime.recordLocalWrite(value, name, parameter, line); }
             catch (RuntimeException | LinkageError ignored) {}
         }
     }
@@ -305,7 +315,7 @@ public final class RuntimeTrace {
         return List.copyOf(references);
     }
 
-    private void updateLocals(Object[] values, String names) {
+    private void updateLocals(Object[] values, String names, int line) {
         lock.lock();
         try {
             synchronizeLoader();
@@ -314,17 +324,19 @@ public final class RuntimeTrace {
             Call active = stack.peek();
             if (active.method.isEmpty()) return;
             active.references = methodReferences(values, names, false);
+            active.line = line;
             active.returned = 0;
             active.nextInvocation = null;
         } finally { lock.unlock(); }
     }
 
-    private void recordLocalWrite(Object value, String name, boolean parameter) {
+    private void recordLocalWrite(Object value, String name, boolean parameter, int line) {
         lock.lock();
         try {
             synchronizeLoader();
             Call active = activeCall();
             if (active == null) return;
+            active.line = line;
             long target = projectReference(value);
             if (target != 0 && active.returned == target) active.returned = 0;
             String label = shorten(name);
@@ -407,7 +419,8 @@ public final class RuntimeTrace {
         return new CallOrigins(receiver, List.copyOf(bindings));
     }
 
-    private void enterMethod(Class<?> owner, Object receiver, String method, Object[] arguments, String names, RawTransfer transfer) {
+    private void enterMethod(Class<?> owner, Object receiver, String method, Object[] arguments, String names,
+                             RawTransfer transfer, String sourceFile, int line) {
         lock.lock();
         try {
             synchronizeLoader();
@@ -425,16 +438,19 @@ public final class RuntimeTrace {
             Tracked tracked = receiver == null ? null : track(receiver);
             long target = tracked == null ? 0 : tracked.id;
             CallOrigins origins = origins(source, owner, method, target, arguments, names);
-            stack.push(new Call(target, method, methodReferences(arguments, names, true)));
+            Call callee = new Call(target, method, methodReferences(arguments, names, true), owner.getName(), sourceFile, line);
+            SourcePosition callSite = caller == null ? null : caller.position(caller.line);
+            if (callSite == null) callSite = callee.position(line);
+            stack.push(callee);
             if (tracked != null && MethodNames.isConstructor(method)) {
                 // Superclass and this(...) constructor bodies share one receiver.
                 // Emit exactly one creation per identity, even across a constructor chain.
                 if (!tracked.creationObserved) {
                     tracked.creationObserved = true;
-                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "", transfer, 0, origins);
+                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "", transfer, 0, origins, callSite);
                 }
             } else {
-                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "", transfer, 0, origins);
+                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "", transfer, 0, origins, callSite);
             }
         } finally { lock.unlock(); }
     }
@@ -454,7 +470,7 @@ public final class RuntimeTrace {
         } finally { lock.unlock(); }
     }
 
-    private void exitMethod(RawTransfer transfer, Object result) {
+    private void exitMethod(RawTransfer transfer, Object result, int line) {
         lock.lock();
         try {
             synchronizeLoader();
@@ -470,7 +486,8 @@ public final class RuntimeTrace {
             Kind kind = MethodNames.isConstructor(call.method) ? Kind.CONSTRUCTOR_EXIT : Kind.EXIT;
             long returned = projectReference(result);
             if (caller != null && returned != 0) caller.returned = returned;
-            event(kind, call.object, target, call.method, caller == null ? "" : caller.method, 0, "", transfer, returned);
+            event(kind, call.object, target, call.method, caller == null ? "" : caller.method, 0, "", transfer,
+                returned, CallOrigins.EMPTY, call.position(line));
         } finally { lock.unlock(); }
     }
 
@@ -481,11 +498,13 @@ public final class RuntimeTrace {
 
     private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
                        String field, RawTransfer raw, long returned) {
-        event(kind, from, to, method, caller, previousTarget, field, raw, returned, CallOrigins.EMPTY);
+        Call active = activeCall();
+        event(kind, from, to, method, caller, previousTarget, field, raw, returned, CallOrigins.EMPTY,
+            active == null ? null : active.position(active.line));
     }
 
     private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
-                       String field, RawTransfer raw, long returned, CallOrigins origins) {
+                       String field, RawTransfer raw, long returned, CallOrigins origins, SourcePosition source) {
         if (tracedLoader != projectLoader) return;
         Control control = lease;
         if (control == null || !control.live() || (control.delay() == 0 && !control.paused())) return;
@@ -505,7 +524,7 @@ public final class RuntimeTrace {
             long eventReceiver = kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0;
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
                 duration, snapshot(eventReceiver, returned, transfer), activities(), completedGc, transfer,
-                Thread.currentThread().threadId(), returned, origins));
+                Thread.currentThread().threadId(), returned, origins, source));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.

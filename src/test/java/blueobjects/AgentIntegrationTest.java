@@ -106,6 +106,9 @@ public class AgentIntegrationTest {
                 "A call via a local alias must use that binding, even with the same object in a field");
             check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".read()")
                     && f.origins().receiver()==null), "A receiver from merged branches must use a neutral path");
+            SourcePosition aliasLine = sourceLine("int measured = alias.read();");
+            check(entries.stream().anyMatch(f -> f.method().endsWith(".read()") && aliasLine.equals(f.source())),
+                "The call event identifies the caller's alias expression rather than the called method's body");
             check(rewires.size()==3, "Expected exactly three reference updates, got " + rewires.size());
             long replacement = rewires.get(0).to();
             check(rewires.get(0).previousTarget()==b.id() && replacement!=0 && replacement!=b.id()
@@ -113,6 +116,8 @@ public class AgentIntegrationTest {
                 && rewires.get(2).previousTarget()==0 && rewires.get(2).to()==b.id(),
                 "Reference changes must contain both old and new real object identities");
             check(rewires.stream().allMatch(f -> f.field().endsWith(".next")), "Reference field identity");
+            SourcePosition writeLine = sourceLine("next = target;");
+            check(rewires.stream().allMatch(f -> writeLine.equals(f.source())), "The field event carries the assignment line");
             List<Frame> births = creationEvents.stream().filter(f -> f.kind()==Kind.CREATE && f.to()==replacement).toList();
             check(births.size()==1 && births.get(0).from()==a.id() && births.get(0).caller().endsWith(".makeReplacement()"),
                 "Creation of a subclass with this/super chaining must be one event from its creator");
@@ -208,6 +213,13 @@ public class AgentIntegrationTest {
     }
     private static Node node(Frame f, long id) {
         return f.nodes().stream().filter(n -> n.id()==id).findFirst().orElseThrow();
+    }
+
+    private static SourcePosition sourceLine(String statement) throws Exception {
+        List<String> lines = Files.readAllLines(Path.of("src/test/fixture/Scenario.java"));
+        int index = lines.stream().map(String::strip).toList().indexOf(statement);
+        check(index >= 0,"Missing expected fixture line " + statement);
+        return new SourcePosition("Scenario$Counter","Scenario.java",index + 1);
     }
     private static void control(Path dir, long sequence, int delay) throws Exception {
         control(dir, sequence, delay, "");

@@ -1,5 +1,6 @@
 package blueobjects.ui;
 
+import bluej.extensions2.BProject;
 import blueobjects.protocol.Wire.Frame;
 import blueobjects.protocol.Wire.Kind;
 import javafx.animation.AnimationTimer;
@@ -45,6 +46,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private final Button gc = new Button("GC", icon(TRASH));
     private String pendingGc = "";
     private final TraceClient client;
+    private final SourceHighlighter sourceHighlighter;
     private final ToggleButton pause = new ToggleButton("", icon(PAUSE));
     private final Button step = new Button("", icon(STEP));
     private final Button fit = new Button("100 %", icon(FIT));
@@ -76,6 +78,11 @@ final class DiagramWindow implements TraceClient.Listener {
     };
 
     DiagramWindow(Path project, Stage owner, Runnable onClose) throws IOException {
+        this(project,owner,null,onClose);
+    }
+
+    DiagramWindow(Path project, Stage owner, BProject bluejProject, Runnable onClose) throws IOException {
+        sourceHighlighter = bluejProject == null ? null : new SourceHighlighter(bluejProject,this::advanceOneStep);
         // An owned JavaFX stage is permanently above its owner on Windows.
         // Keep this a regular, non-modal top-level window instead.
         stage.setTitle("BlueObjects · " + project.getFileName());
@@ -176,8 +183,12 @@ final class DiagramWindow implements TraceClient.Listener {
             String action = paused ? "Ausführung fortsetzen (Leertaste)" : "Ausführung pausieren (Leertaste)";
             pause.setAccessibleText(action);
             pause.getTooltip().setText(action);
-            if (paused) diagram.stopFollowingMotion();
+            if (paused) {
+                diagram.stopFollowingMotion();
+                if (sourceHighlighter != null && animation != null) sourceHighlighter.show(animation.source());
+            }
             else {
+                if (sourceHighlighter != null) sourceHighlighter.reset();
                 diagram.resumeFollowingMotion();
                 if (speed.getValue() >= 4.5) releaseAnimation();
             }
@@ -224,6 +235,7 @@ final class DiagramWindow implements TraceClient.Listener {
         owner.showingProperty().addListener(ownerClosed);
         stage.setOnHidden(event -> {
             owner.showingProperty().removeListener(ownerClosed);
+            if (sourceHighlighter != null) sourceHighlighter.reset();
             timer.stop();
             client.close();
             onClose.run();
@@ -300,6 +312,7 @@ final class DiagramWindow implements TraceClient.Listener {
     }
 
     @Override public void connected() {
+        if (sourceHighlighter != null) sourceHighlighter.reset();
         resetGc(true);
         pause.setDisable(false);
         resetPlayback();
@@ -308,6 +321,7 @@ final class DiagramWindow implements TraceClient.Listener {
     }
 
     @Override public void disconnected() {
+        if (sourceHighlighter != null) sourceHighlighter.reset();
         resetGc(false);
         pause.setDisable(true);
         pause.setSelected(false);
@@ -319,13 +333,17 @@ final class DiagramWindow implements TraceClient.Listener {
     @Override public void frame(Frame frame) {
         if (!pendingGc.isEmpty() && frame.gcCompleted().equals(pendingGc)) resetGc(true);
         if (frame.kind() == Kind.SNAPSHOT) {
+            if (sourceHighlighter != null) sourceHighlighter.clearMark();
             resetPlayback();
             diagram.setFrame(frame, 1);
         } else {
             animation = frame;
             animationProgress = 0;
             diagram.setFrame(frame, 0);
-            if (pause.isSelected()) completePausedFrame();
+            if (pause.isSelected()) {
+                if (sourceHighlighter != null) sourceHighlighter.show(frame.source());
+                completePausedFrame();
+            }
             else if (speed.getValue() >= 4.5) releaseAnimation();
         }
         updateStepButton();

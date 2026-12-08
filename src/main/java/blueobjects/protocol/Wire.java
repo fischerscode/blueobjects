@@ -17,7 +17,7 @@ public final class Wire {
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
     public static final int MAX_FRAME_REFERENCES = 256;
-    public static final int VERSION = 10;
+    public static final int VERSION = 11;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
@@ -27,6 +27,7 @@ public final class Wire {
         }
     }
     public record MethodReference(String name, long target, boolean parameter) {}
+    public record SourcePosition(String owner, String file, int line) {}
     public enum BindingKind { FIELD, VARIABLE, THIS }
     public record Binding(BindingKind kind, long object, String slot) {}
     public record ArgumentOrigin(String parameter, long target, Binding binding) {}
@@ -46,7 +47,14 @@ public final class Wire {
     public enum Kind { SNAPSHOT, ENTER, EXIT, REWIRE, CREATE, CONSTRUCTOR_EXIT, NEW_RESULT, LOCAL_WRITE }
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                         long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
-                        String gcCompleted, Transfer transfer, long thread, long resultReference, CallOrigins origins) {
+                        String gcCompleted, Transfer transfer, long thread, long resultReference, CallOrigins origins,
+                        SourcePosition source) {
+        public Frame(long sequence, Kind kind, long from, long to, String method, String caller,
+                     long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
+                     String gcCompleted, Transfer transfer, long thread, long resultReference, CallOrigins origins) {
+            this(sequence, kind, from, to, method, caller, previousTarget, field, duration, nodes, activities,
+                gcCompleted, transfer, thread, resultReference, origins, null);
+        }
         public Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                      long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
                      String gcCompleted, Transfer transfer, long thread, long resultReference) {
@@ -126,6 +134,10 @@ public final class Wire {
             out.writeInt(VERSION); out.writeLong(f.sequence); out.writeByte(f.kind.ordinal());
             out.writeLong(f.from); out.writeLong(f.to); out.writeUTF(f.method); out.writeUTF(f.caller); out.writeLong(f.previousTarget); out.writeUTF(f.field); out.writeInt(f.duration);
             out.writeLong(f.thread); out.writeLong(f.resultReference);
+            out.writeBoolean(f.source != null);
+            if (f.source != null) {
+                out.writeUTF(f.source.owner); out.writeUTF(f.source.file); out.writeInt(f.source.line);
+            }
             out.writeBoolean(f.origins.receiver != null);
             if (f.origins.receiver != null) writeBinding(out, f.origins.receiver);
             out.writeInt(f.origins.arguments.size());
@@ -170,6 +182,8 @@ public final class Wire {
             String method = in.readUTF(), caller = in.readUTF();
             long previousTarget = in.readLong(); String field = in.readUTF(); int duration = in.readInt();
             long threadId = in.readLong(), resultReference = in.readLong();
+            SourcePosition source = in.readBoolean() ? new SourcePosition(in.readUTF(), in.readUTF(), in.readInt()) : null;
+            if (source != null && (source.line <= 0 || source.line > 65535)) throw new IOException("Invalid source line");
             Binding receiver = in.readBoolean() ? readBinding(in) : null;
             List<ArgumentOrigin> arguments = new ArrayList<>();
             for (int n = count(in, 255); n > 0; n--) {
@@ -206,7 +220,7 @@ public final class Wire {
                 values.add(new TransferValue(in.readUTF(), in.readUTF(), in.readLong()));
             return new Frame(seq, Kind.values()[kind], from, to, method, caller, previousTarget, field, duration,
                 List.copyOf(nodes), List.copyOf(activities), gcCompleted, new Transfer(List.copyOf(values), omitted),
-                threadId, resultReference, new CallOrigins(receiver, List.copyOf(arguments)));
+                threadId, resultReference, new CallOrigins(receiver, List.copyOf(arguments)), source);
         }
     }
 
