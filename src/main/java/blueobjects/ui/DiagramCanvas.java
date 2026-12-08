@@ -28,7 +28,6 @@ final class DiagramCanvas extends Canvas {
     private Frame frame;
     private Curve previousWire;
     private long birthObject;
-    private Set<Long> explainedReferences = Set.of();
     private Activity receivingActivity;
     private Set<Long> transferredParameters = Set.of();
     private final Tooltip unreachableHint = new Tooltip(
@@ -64,13 +63,13 @@ final class DiagramCanvas extends Canvas {
         setOnMouseMoved(event -> {
             mouseX = event.getX();
             mouseY = event.getY();
-            draw();
+            updateHoverHint();
             setCursor(hoveredId == 0 ? Cursor.OPEN_HAND : Cursor.HAND);
         });
         setOnMouseExited(event -> {
             mouseX = Double.NaN;
             mouseY = Double.NaN;
-            draw();
+            updateHoverHint();
         });
         setOnMousePressed(event -> {
             if (event.getButton() != MouseButton.PRIMARY && event.getButton() != MouseButton.MIDDLE) return;
@@ -152,7 +151,8 @@ final class DiagramCanvas extends Canvas {
                 if (value.reference() != 0) bounds = union(bounds,cardBounds(value.reference()));
         }
         if (showMethods) for (Activity activity : frame.activities()) {
-            if (!activity.running() || (activity.object() != frame.from() && activity.object() != frame.to())) continue;
+            if (activity.thread() != frame.thread()
+                    || (activity.object() != frame.from() && activity.object() != frame.to())) continue;
             for (MethodReference reference : activity.references())
                 bounds = union(bounds,cardBounds(reference.target()));
         }
@@ -205,7 +205,6 @@ final class DiagramCanvas extends Canvas {
     }
     void reset() {
         frame = null; previousWire = null; birthObject = 0;
-        explainedReferences = Set.of();
         receivingActivity = null;
         transferredParameters = Set.of();
         hoveredId = 0; positions.clear(); nodes.clear(); dragging = 0; panPoint = null; camera.reset(); draw();
@@ -236,7 +235,6 @@ final class DiagramCanvas extends Canvas {
         Map<Long, Node> updated = new LinkedHashMap<>();
         for (Node node : f.nodes()) updated.put(node.id(), node);
         nodes = updated;
-        explainedReferences = explainedReferences();
         receivingActivity = f.kind() == Kind.ENTER || f.kind() == Kind.CREATE
             ? f.activities().stream().filter(a -> a.running() && a.thread()==f.thread() && a.object()==f.to()
                 && a.method().equals(f.method())).findFirst().orElse(null)
@@ -271,11 +269,10 @@ final class DiagramCanvas extends Canvas {
         if (showMethods && frame != null) {
             Set<String> details = new LinkedHashSet<>();
             for (Activity activity : frame.activities()) {
-                if (!activity.running()) continue;
                 for (String reference : referenceDetails(activity)) {
                     Node owner = nodes.get(activity.object());
                     details.add((owner == null ? "" : owner.name() + ".") + MethodNames.display(activity.method())
-                        + " · " + reference);
+                        + (activity.running() ? "" : " (wartet)") + " · " + reference);
                 }
             }
             if (!details.isEmpty()) summary += ". " + String.join(", ", details);
@@ -432,7 +429,7 @@ final class DiagramCanvas extends Canvas {
     private boolean showReceiverReference(Node node) {
         if (constructing(node)) return true;
         if (node.onBench()) return false;
-        if (frame.activities().stream().noneMatch(a -> a.running() && a.object() == node.id())) return false;
+        if (frame.activities().stream().noneMatch(a -> a.object() == node.id())) return false;
         for (Node owner : nodes.values()) {
             if (owner.id() == node.id() || !owner.visiblyReachable()) continue;
             for (Field field : owner.fields()) if (field.target() == node.id()) return false;
@@ -492,17 +489,13 @@ final class DiagramCanvas extends Canvas {
     private void drawMethodReferences(GraphicsContext g, double reveal) {
         if (!showMethods) return;
         Set<Curve> drawn = new HashSet<>();
-        Set<Long> waitingShown = new HashSet<>();
-        Point2D pointer = camera.toWorld(mouseX, mouseY);
         for (Activity activity : frame.activities()) {
             if (activity.object() == 0) {
-                drawDetachedReferences(g, activity, pointer, waitingShown);
+                drawDetachedReferences(g, activity);
                 continue;
             }
             Point2D row = methodPoint(activity.object(), activity.method());
             if (row == null || (activity.object() == birthObject && reveal < .45)) continue;
-            Rectangle2D bounds = cardBounds(activity.object());
-            boolean hovered = bounds.contains(pointer) && Math.abs(pointer.getY() - row.getY()) < METHOD/2;
             Point2D source = positions.get(activity.object());
             Color color = activity.running() ? ACTION : MUTED;
             Map<Long, List<MethodReference>> byTarget = new LinkedHashMap<>();
@@ -514,7 +507,6 @@ final class DiagramCanvas extends Canvas {
             }
             for (var entry : byTarget.entrySet()) {
                 long id = entry.getKey();
-                if (!showMethodReference(activity,id,hovered,waitingShown)) continue;
                 Point2D target = positions.get(id);
                 // Land below attribute wires to distinguish the two kinds of references.
                 Curve curve = sideCurve(source, target, row.getY(), target.getY() + HEADER * .72);
@@ -522,7 +514,7 @@ final class DiagramCanvas extends Canvas {
                 boolean written = frame.kind() == Kind.LOCAL_WRITE && activity.thread() == frame.thread()
                     && activity.running() && activity.method().equals(frame.method())
                     && entry.getValue().stream().anyMatch(reference -> reference.name().equals(frame.field()));
-                paintCurve(g, curve, color, written ? 2 : 1.35, true);
+                paintCurve(g, curve, color, written ? 2 : activity.running() ? 1.5 : 1.15, true);
                 drawMethodPorts(g, curve, color, Math.min(3,entry.getValue().size()));
                 arrow(g, curve, color);
             }
@@ -542,30 +534,23 @@ final class DiagramCanvas extends Canvas {
         }
     }
 
-    private boolean showMethodReference(Activity activity, long id, boolean hovered, Set<Long> waitingShown) {
-        return activity.running() || hovered || (activity.thread() == frame.thread() && transferredParameters.contains(id))
-            || (!explainedReferences.contains(id) && waitingShown.add(id));
-    }
-
     private Point2D detachedMethodAnchor(Activity activity) {
         for (MethodReference reference : activity.references()) {
             Point2D position = positions.get(reference.target());
-            if (position != null) return position.add(24,activity.running() ? -22 : -40);
+            if (position != null) return position.add(24 + Math.floorMod(activity.method().hashCode(),5)*25,-24);
         }
         return null;
     }
 
-    private void drawDetachedReferences(GraphicsContext g, Activity activity, Point2D pointer, Set<Long> waitingShown) {
+    private void drawDetachedReferences(GraphicsContext g, Activity activity) {
         Point2D anchor = detachedMethodAnchor(activity);
         if (anchor == null) return;
-        boolean hovered = pointer.distance(anchor) <= 10;
         Set<Long> drawn = new HashSet<>();
         Color color = activity.running() ? ACTION : MUTED;
         for (MethodReference reference : activity.references()) {
             long id = reference.target();
             Rectangle2D target = cardBounds(id);
-            if (target == null || parameterInTransit(activity, reference)
-                    || !showMethodReference(activity,id,hovered,waitingShown) || !drawn.add(id)) continue;
+            if (target == null || parameterInTransit(activity, reference) || !drawn.add(id)) continue;
             drawReferenceLine(g,anchor,edgeToward(target,anchor),color,true);
         }
         if (!drawn.isEmpty()) {
@@ -576,28 +561,6 @@ final class DiagramCanvas extends Canvas {
             g.strokeRoundRect(x-7,y-5,14,10,3,3);
             g.strokeLine(x-3,y,x+3,y);
         }
-    }
-
-    private Set<Long> explainedReferences() {
-        Set<Long> explained = new HashSet<>();
-        Queue<Long> pending = new ArrayDeque<>();
-        for (Node node : nodes.values()) if (node.onBench()) pending.add(node.id());
-    private boolean wasRewired(Node node, Field field) {
-        return frame.kind() == Kind.REWIRE && node.id() == frame.from() && field.key().equals(frame.field());
-    }
-
-        for (Activity activity : frame.activities()) {
-            if (activity.object() != 0) pending.add(activity.object());
-            if (activity.running()) for (MethodReference reference : activity.references()) pending.add(reference.target());
-        }
-        while (!pending.isEmpty()) {
-            long id = pending.remove();
-            Node node = nodes.get(id);
-            if (node != null && explained.add(id)) {
-                for (Field field : node.fields()) if (field.target() != 0) pending.add(field.target());
-            }
-        }
-        return explained;
     }
 
     private boolean parameterInTransit(Activity activity, MethodReference reference) {
@@ -617,6 +580,10 @@ final class DiagramCanvas extends Canvas {
 
     private boolean isRewiring() {
         return frame != null && frame.kind() == Kind.REWIRE && progress < 1;
+    }
+
+    private boolean wasRewired(Node node, Field field) {
+        return frame.kind() == Kind.REWIRE && node.id() == frame.from() && field.key().equals(frame.field());
     }
 
     private record RewireVisual(Curve curve, double length, boolean retracting) {
@@ -768,12 +735,15 @@ final class DiagramCanvas extends Canvas {
             }
             if (showReceiverReference(node) && (node.id() != birthObject || reveal > 0)) {
                 Point2D start = thisAnchor(p);
+                boolean working = frame.kind() == Kind.CONSTRUCTOR_EXIT && frame.from() == node.id()
+                    || frame.activities().stream().anyMatch(a -> a.running() && a.object() == node.id());
+                Color color = working ? ACTION : MUTED;
                 // While the card unfolds, meet its real, scaled left edge.
                 double scale = node.id() == birthObject && birthAnimating() ? .24 + .76*reveal : 1;
                 Point2D end = p.add(W/2*(1-scale), HEADER/2+(40-HEADER/2)*scale);
-                drawReferenceLine(g, start.add(5,0), end, ACTION, true);
+                drawReferenceLine(g, start.add(5,0), end, color, true);
                 g.setFill(Color.WHITE);
-                g.setStroke(ACTION);
+                g.setStroke(color);
                 g.fillOval(start.getX()-5,start.getY()-5,10,10);
                 g.strokeOval(start.getX()-5,start.getY()-5,10,10);
             }
