@@ -4,7 +4,7 @@ BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die 
 
 ## Windows Portable
 
-Die Version 0.3.0 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-0.3.0-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und beide Beispiele sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
+Die Version 0.4.0 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-0.4.0-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und beide Beispiele sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
 
 ## Installation in bestehendem BlueJ 6.0.1
 
@@ -37,6 +37,7 @@ Das zweite Beispiel [Verleih](examples/Verleih/package.bluej) zeigt Methodenaufr
 
 - Objektkarten tragen die tatsächlichen Namen der BlueJ-Objektbank. Für intern entstandene Objekte werden stabile, typbezogene Namen wie `knoten1`, `knoten2` und `abschluss1` vergeben. Explizite Objektbanknamen haben Vorrang.
 - Attribute und String-/Primitive-Werte stehen direkt in der Karte. Objektbeziehungen erscheinen als gerichtete Kabel.
+- **Objekterzeugung:** Neue Objektkarten entstehen aus einem Plus-Symbol. Bei der Erzeugung aus einem anderen Objekt läuft ein kurzzeitiger Impuls vom Erzeuger zur neuen Karte. Das Plus im Kartenkopf kennzeichnet die Initialisierung; Konstruktoren werden nicht als vorübergehende Methoden dargestellt. Auch eine Konstruktorverkettung (`this(...)`/`super(...)`) erzeugt nur eine Karte.
 - Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
 - Ein blauer Punkt fließt bei Aufrufen zum Empfänger, ein grüner bei der Rückkehr. Bei eindeutiger Zielreferenz wird das passende Attributkabel genutzt, andernfalls eine direkte gestrichelte Verbindung.
 - **Referenzänderungen:** Das alte Kabel wird gestrichelt und zieht sich zurück zum Anschluss; dann wächst das neue Kabel vom Attribut zum Zielobjekt. Auch vorübergehende Änderungen innerhalb genau einer Methode werden beobachtet und animiert.
@@ -57,7 +58,7 @@ BlueJ JVM                                   Projekt-JVM
 ```
 
 - Die Erweiterung registriert den Agenten für zukünftige Projekt-VMs über BlueJs interne Argumentliste. Der Portable-Starter gibt die Argumente ausdrücklich mit. Ein dynamisches Attach ist nicht nötig; Schülerquellcode wird nicht verändert.
-- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte und direkte Zuweisungen an Referenzattribute in Projektklassen. Die zwei Methoden des BlueJ-internen Objektbank-Adapters `ExecServer`, die Objekte registrieren und entfernen, werden für die Namensübernahme ergänzt. Es werden keine Sperren der Objektbank ausgelesen.
+- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, die erstmalige Konstruktorinitialisierung einer Instanz und direkte Zuweisungen an Referenzattribute in Projektklassen. Die zwei Methoden des BlueJ-internen Objektbank-Adapters `ExecServer`, die Objekte registrieren und entfernen, werden für die Namensübernahme ergänzt. Es werden keine Sperren der Objektbank ausgelesen.
 - Vor einer Referenzzuweisung liest der Agent bei geöffneter, verlangsamter Anzeige das alte Referenzziel; das Ereignis wird erst nach erfolgreichem Schreiben erzeugt. Strings sind dabei Werte, keine Objekte im Diagramm.
 - Die Identitätsregistrierung und die zusätzlichen Objektbank-Zuordnungen verwenden schwache Referenzen. Das Diagramm hält Objekte nicht am Leben. Nach dem Garbage Collector verschwinden Knoten und ihre Verbindungen aus dem Diagramm.
 - Beide VMs tauschen nur lokale, atomisch geschriebene Dateien aus. Pro Ereignis wartet der User-Thread auf die Animationsbestätigung. Heartbeats und Zeitlimits verhindern unbegrenztes Warten auf ein geschlossenes Fenster. Die reguläre Installation nutzt `~/.blueobjects/`, die Portable-Version ihren eigenen temporären Laufzeitordner.
@@ -86,6 +87,6 @@ python3 portable/build.py --jdk "$JAVA_HOME"
 python3 portable/build.py --jdk "$JAVA_HOME" --bluej-zip /pfad/BlueJ-windows-6.0.1.zip
 ```
 
-Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, gerichtete Erreichbarkeit einschließlich unerreichbarer Zyklen, manuell angeforderte Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
+Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, eine separate Erzeugung pro Instanz trotz Konstruktorverkettung, stabile Methodenlisten während der Initialisierung, gerichtete Erreichbarkeit einschließlich unerreichbarer Zyklen, manuell angeforderte Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
 
 ASM wird unter der [BSD-3-Clause-Lizenz](https://asm.ow2.io/LICENSE.txt) mitgeliefert, siehe [Lizenztext](licenses/ASM.txt).

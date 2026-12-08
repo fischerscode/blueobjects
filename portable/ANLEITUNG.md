@@ -1,10 +1,12 @@
-# BlueObjects 0.3.0 – BlueJ 6.0.1 (Windows, x64)
+# BlueObjects 0.4.0 – BlueJ 6.0.1 (Windows, x64)
 
 1. ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Java-Installation und Administratorrechte sind nicht nötig.
 3. BlueJ öffnet **Liste**. Auf **Übersetzen** klicken.
 4. Rechtsklick auf `Liste` → `new Liste()`. Das Objekt enthält bereits drei Knoten und einen Abschluss.
 5. **Werkzeuge → Live-Objektdiagramm** öffnen (eigenständiges Fenster).
+
+Neue Objekte erscheinen als wachsende Karten mit einem Plus im Kopf. Konstruktoren sind keine Methoden-Zeilen.
 
 Auf der Objektbank am Listenobjekt ausprobieren:
 
