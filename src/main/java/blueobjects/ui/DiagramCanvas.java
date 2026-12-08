@@ -2,6 +2,7 @@ package blueobjects.ui;
 
 import blueobjects.protocol.MethodNames;
 import blueobjects.protocol.Wire.*;
+import blueobjects.ui.ConnectionRoute.Curve;
 import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Cursor;
@@ -24,6 +25,7 @@ final class DiagramCanvas extends Canvas {
         SURFACE = Color.web("#F5F5F7"), SELECTION = Color.web("#DCEEFF"),
         UNREACHABLE = Color.web("#EDEDF0"), UNREACHABLE_OUTLINE = Color.web("#85858B");
     private final Map<Long, Point2D> positions = new LinkedHashMap<>();
+    private final Map<SideWire, Curve> wirePaths = new HashMap<>();
     private Map<Long, Node> nodes = new LinkedHashMap<>();
     private Frame frame;
     private Curve previousWire;
@@ -93,6 +95,7 @@ final class DiagramCanvas extends Canvas {
             else {
                 Point2D location = camera.toWorld(pointer.getX(),pointer.getY()).subtract(dragOffset);
                 positions.put(dragging,location);
+                wirePaths.clear();
             }
             panPoint = pointer;
             draw();
@@ -213,6 +216,7 @@ final class DiagramCanvas extends Canvas {
     }
     void reset() {
         frame = null; previousWire = null; birthObject = 0;
+        wirePaths.clear();
         receivingActivity = null;
         transferredParameters = Set.of();
         hoveredId = 0; positions.clear(); nodes.clear(); dragging = 0; panPoint = null; camera.reset(); draw();
@@ -220,6 +224,7 @@ final class DiagramCanvas extends Canvas {
     }
     void setShowMethods(boolean show) {
         showMethods = show;
+        wirePaths.clear();
         refreshAccessible();
         if (show && overlaps()) arrange();
         else { if (following) focusAction(); draw(); }
@@ -243,6 +248,7 @@ final class DiagramCanvas extends Canvas {
         Map<Long, Node> updated = new LinkedHashMap<>();
         for (Node node : f.nodes()) updated.put(node.id(), node);
         nodes = updated;
+        wirePaths.clear();
         receivingActivity = f.kind() == Kind.ENTER || f.kind() == Kind.CREATE
             ? f.activities().stream().filter(a -> a.running() && a.thread()==f.thread() && a.object()==f.to()
                 && a.method().equals(f.method())).findFirst().orElse(null)
@@ -392,6 +398,7 @@ final class DiagramCanvas extends Canvas {
     }
 
     void arrange() {
+        wirePaths.clear();
         hoveredId = 0; setUnreachableHint(false); positions.clear();
         for (Node node : graphOrder()) positions.put(node.id(), allocate(node));
         fitAll(); draw();
@@ -504,13 +511,6 @@ final class DiagramCanvas extends Canvas {
     private double layoutHeight(Node n) {
         return showMethods ? methodsStart(n) + Math.max(n.methods().size() + 1, methods(n).size()) * METHOD + PAD : height(n);
     }
-    private record Curve(Point2D a, Point2D b, Point2D c, Point2D d) {
-        Point2D at(double t) {
-            double s = 1 - t;
-            return a.multiply(s*s*s).add(b.multiply(3*s*s*t)).add(c.multiply(3*s*t*t)).add(d.multiply(t*t*t));
-        }
-    }
-
     private Curve reference(Node from, int row, Node target) {
         Point2D p = positions.get(from.id()), q = positions.get(target.id());
         double sy = p.getY() + HEADER + row * FIELD + FIELD / 2;
@@ -518,7 +518,15 @@ final class DiagramCanvas extends Canvas {
         return sideCurve(p, q, sy, ty);
     }
 
-    private static Curve sideCurve(Point2D p, Point2D q, double sy, double ty) {
+    private record SideWire(Point2D source, Point2D target, double startY, double endY) {}
+
+    private Curve sideCurve(Point2D p, Point2D q, double sy, double ty) {
+        return wirePaths.computeIfAbsent(new SideWire(p,q,sy,ty), this::routeSideWire);
+    }
+
+    private Curve routeSideWire(SideWire wire) {
+        Point2D p = wire.source(), q = wire.target();
+        double sy = wire.startY(), ty = wire.endY();
         if (Math.abs(p.getX()-q.getX()) < W * .8) {
             double sx=p.getX()+W, tx=q.getX()+W;
             return new Curve(new Point2D(sx,sy), new Point2D(sx+72,sy),
@@ -527,8 +535,19 @@ final class DiagramCanvas extends Canvas {
         boolean right = q.getX() >= p.getX();
         double sx = p.getX() + (right ? W : 0), tx = q.getX() + (right ? 0 : W);
         double bend = Math.max(52, Math.abs(tx-sx)*.45);
-        return new Curve(new Point2D(sx,sy), new Point2D(sx+(right?bend:-bend),sy),
+        Curve direct = new Curve(new Point2D(sx,sy), new Point2D(sx+(right?bend:-bend),sy),
             new Point2D(tx+(right?-bend:bend),ty), new Point2D(tx,ty));
+        if (Math.abs(tx-sx) < 50) return direct;
+        List<Rectangle2D> obstacles = new ArrayList<>();
+        for (var entry : positions.entrySet()) {
+            Point2D position = entry.getValue();
+            if (position == p || position == q) continue;
+            Rectangle2D obstacle = cardBounds(entry.getKey());
+            if (obstacle.getMaxX() < Math.min(sx,tx) || obstacle.getMinX() > Math.max(sx,tx)) continue;
+            obstacles.add(new Rectangle2D(obstacle.getMinX()-6,obstacle.getMinY()-6,
+                obstacle.getWidth()+12,obstacle.getHeight()+12));
+        }
+        return ConnectionRoute.aroundCards(direct,obstacles);
     }
 
     private void drawMethodReferences(GraphicsContext g, double reveal) {
@@ -1021,7 +1040,7 @@ final class DiagramCanvas extends Canvas {
         drawBirthMarker(g,reveal);
         drawReferenceContext(g,moving,reveal);
         if (rewire != null && !rewire.retracting()) {
-            Point2D start = rewire.curve.a, end = rewire.curve.at(rewire.length);
+            Point2D start = rewire.curve.a(), end = rewire.curve.at(rewire.length);
             g.setStroke(rewire.color()); g.setLineWidth(2.2);
             g.strokeOval(start.getX()-7,start.getY()-7,14,14);
             dot(g,end,rewire.color());
@@ -1042,8 +1061,12 @@ final class DiagramCanvas extends Canvas {
     private static void paintCurve(GraphicsContext g, Curve c, Color color, double width, boolean dashed) {
         g.setStroke(color); g.setLineWidth(width);
         g.setLineDashes(dashed ? new double[]{6,5} : new double[0]);
-        g.beginPath(); g.moveTo(c.a.getX(),c.a.getY());
-        g.bezierCurveTo(c.b.getX(),c.b.getY(),c.c.getX(),c.c.getY(),c.d.getX(),c.d.getY()); g.stroke();
+        g.beginPath(); g.moveTo(c.a().getX(),c.a().getY());
+        for (var segment : c.segments()) {
+            var b = segment.b(); var control = segment.c(); var end = segment.d();
+            g.bezierCurveTo(b.getX(), b.getY(), control.getX(), control.getY(), end.getX(), end.getY());
+        }
+        g.stroke();
         g.setLineDashes();
     }
     private static void partialWire(GraphicsContext g, RewireVisual wire) {
@@ -1064,7 +1087,7 @@ final class DiagramCanvas extends Canvas {
     }
 
     private static void arrow(GraphicsContext g, Curve c, Color color) {
-        Point2D end = c.d, direction = end.subtract(c.at(.97)).normalize();
+        Point2D end = c.d(), direction = end.subtract(c.at(.97)).normalize();
         Point2D base = end.subtract(direction.multiply(10));
         Point2D normal = new Point2D(-direction.getY(), direction.getX()).multiply(5);
         g.setFill(color);
@@ -1122,8 +1145,8 @@ final class DiagramCanvas extends Canvas {
             if (target != null) {
                 Curve curve = reference(n, i, target);
                 g.setStroke(EDGE); g.setLineWidth(1.7);
-                g.setFill(Color.WHITE); g.fillOval(curve.a.getX()-4,curve.a.getY()-4,8,8);
-                g.strokeOval(curve.a.getX()-4,curve.a.getY()-4,8,8);
+                g.setFill(Color.WHITE); g.fillOval(curve.a().getX()-4,curve.a().getY()-4,8,8);
+                g.strokeOval(curve.a().getX()-4,curve.a().getY()-4,8,8);
                 // The wire and the destination label already express the reference.
             } else {
                 g.setFill(MUTED); g.setFont(Font.font("Monospaced",13));
