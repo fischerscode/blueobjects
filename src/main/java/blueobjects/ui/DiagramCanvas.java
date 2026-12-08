@@ -26,6 +26,7 @@ final class DiagramCanvas extends Canvas {
         UNREACHABLE = Color.web("#EDEDF0"), UNREACHABLE_OUTLINE = Color.web("#85858B");
     private final Map<Long, Point2D> positions = new LinkedHashMap<>();
     private final Map<SideWire, Curve> wirePaths = new HashMap<>();
+    private List<Rectangle2D> routeObstacles;
     private Map<Long, Node> nodes = new LinkedHashMap<>();
     private Frame frame;
     private Curve previousWire;
@@ -95,7 +96,7 @@ final class DiagramCanvas extends Canvas {
             else {
                 Point2D location = camera.toWorld(pointer.getX(),pointer.getY()).subtract(dragOffset);
                 positions.put(dragging,location);
-                wirePaths.clear();
+                invalidateRoutes();
             }
             panPoint = pointer;
             draw();
@@ -216,7 +217,7 @@ final class DiagramCanvas extends Canvas {
     }
     void reset() {
         frame = null; previousWire = null; birthObject = 0;
-        wirePaths.clear();
+        invalidateRoutes();
         receivingActivity = null;
         transferredParameters = Set.of();
         hoveredId = 0; positions.clear(); nodes.clear(); dragging = 0; panPoint = null; camera.reset(); draw();
@@ -224,7 +225,7 @@ final class DiagramCanvas extends Canvas {
     }
     void setShowMethods(boolean show) {
         showMethods = show;
-        wirePaths.clear();
+        invalidateRoutes();
         refreshAccessible();
         if (show && overlaps()) arrange();
         else { if (following) focusAction(); draw(); }
@@ -248,7 +249,7 @@ final class DiagramCanvas extends Canvas {
         Map<Long, Node> updated = new LinkedHashMap<>();
         for (Node node : f.nodes()) updated.put(node.id(), node);
         nodes = updated;
-        wirePaths.clear();
+        invalidateRoutes();
         receivingActivity = f.kind() == Kind.ENTER || f.kind() == Kind.CREATE
             ? f.activities().stream().filter(a -> a.running() && a.thread()==f.thread() && a.object()==f.to()
                 && a.method().equals(f.method())).findFirst().orElse(null)
@@ -398,7 +399,7 @@ final class DiagramCanvas extends Canvas {
     }
 
     void arrange() {
-        wirePaths.clear();
+        invalidateRoutes();
         hoveredId = 0; setUnreachableHint(false); positions.clear();
         for (Node node : graphOrder()) positions.put(node.id(), allocate(node));
         fitAll(); draw();
@@ -529,8 +530,14 @@ final class DiagramCanvas extends Canvas {
         double sy = wire.startY(), ty = wire.endY();
         if (Math.abs(p.getX()-q.getX()) < W * .8) {
             double sx=p.getX()+W, tx=q.getX()+W;
-            return new Curve(new Point2D(sx,sy), new Point2D(sx+72,sy),
+            Curve right = new Curve(new Point2D(sx,sy), new Point2D(sx+72,sy),
                 new Point2D(tx+72,ty), new Point2D(tx,ty));
+            List<Rectangle2D> obstacles = otherCards(p,q);
+            if (ConnectionRoute.clears(right,obstacles)) return right;
+            sx=p.getX(); tx=q.getX();
+            Curve left = new Curve(new Point2D(sx,sy), new Point2D(sx-72,sy),
+                new Point2D(tx-72,ty), new Point2D(tx,ty));
+            return ConnectionRoute.clears(left,obstacles) ? left : right;
         }
         boolean right = q.getX() >= p.getX();
         double sx = p.getX() + (right ? W : 0), tx = q.getX() + (right ? 0 : W);
@@ -548,6 +555,21 @@ final class DiagramCanvas extends Canvas {
                 obstacle.getWidth()+12,obstacle.getHeight()+12));
         }
         return ConnectionRoute.aroundCards(direct,obstacles);
+    }
+
+    private List<Rectangle2D> otherCards(Point2D source, Point2D target) {
+        return positions.entrySet().stream().filter(e -> e.getValue()!=source && e.getValue()!=target)
+            .map(e -> cardBounds(e.getKey())).toList();
+    }
+
+    private void invalidateRoutes() {
+        wirePaths.clear();
+        routeObstacles = null;
+    }
+
+    private List<Rectangle2D> cards() {
+        if (routeObstacles == null) routeObstacles = nodes.keySet().stream().map(this::cardBounds).toList();
+        return routeObstacles;
     }
 
     private void drawMethodReferences(GraphicsContext g, double reveal) {
@@ -601,7 +623,8 @@ final class DiagramCanvas extends Canvas {
     private Point2D detachedMethodAnchor(Activity activity) {
         for (MethodReference reference : activity.references()) {
             Point2D position = positions.get(reference.target());
-            if (position != null) return position.add(24 + Math.floorMod(activity.method().hashCode(),5)*25,-24);
+            if (position != null) return ConnectionRoute.outsideCards(
+                position.add(24 + Math.floorMod(activity.method().hashCode(),5)*25,-24),cards());
         }
         return null;
     }
@@ -615,7 +638,7 @@ final class DiagramCanvas extends Canvas {
             long id = reference.target();
             Rectangle2D target = cardBounds(id);
             if (target == null || parameterInTransit(activity, reference) || !drawn.add(id)) continue;
-            drawReferenceLine(g,anchor,edgeToward(target,anchor),color,true);
+            drawFloatingReference(g,anchor,target,color);
         }
         if (!drawn.isEmpty()) {
             double x = anchor.getX(), y = anchor.getY();
@@ -701,8 +724,7 @@ final class DiagramCanvas extends Canvas {
             if (caller.object() == 0) {
                 Point2D start = detachedMethodAnchor(caller);
                 if (start == null) return null;
-                Point2D end = edgeToward(cardBounds(targetId),start);
-                return new Curve(start,start,end,end);
+                return ConnectionRoute.toCard(start,cardBounds(targetId),cards());
             }
             Point2D row = methodPoint(caller.object(),caller.method());
             Point2D end = positions.get(targetId);
@@ -864,7 +886,7 @@ final class DiagramCanvas extends Canvas {
             source = receiver == null ? new Point2D(38,20)
                 : new Point2D(receiver.getMinX()+W/2,receiver.getMinY()-25);
         }
-        parameterAnchor = source.add(0,15);
+        parameterAnchor = ConnectionRoute.outsideCards(source.add(0,15),cards());
         long tethered = transferredParameters.size()==1 ? transferredParameters.iterator().next()
             : transferTargetAt(camera.toWorld(mouseX,mouseY));
         g.save();
@@ -875,10 +897,8 @@ final class DiagramCanvas extends Canvas {
         for (long id : transferredParameters) {
             Rectangle2D target = cardBounds(id);
             if (target == null) continue;
-            Point2D start = outside(target,parameterAnchor);
-            Point2D destination = edgeToward(target,start);
-            if (id == tethered) drawReferenceLine(g,start,destination,EXPRESSION,true);
-            else drawOriginRing(g,destination);
+            if (id == tethered) drawFloatingReference(g,parameterAnchor,target,EXPRESSION);
+            else drawOriginRing(g,ConnectionRoute.cardEdge(target,parameterAnchor));
         }
         drawDiamond(g,parameterAnchor,5.5);
         g.restore();
@@ -921,8 +941,8 @@ final class DiagramCanvas extends Canvas {
             Curve path = new Curve(initial,new Point2D(initial.getX(),y),new Point2D(destination.getX(),y),destination);
             source = path.at(smooth(Math.min(1,progress/.80)));
         }
-        resultAnchor = outside(target,source);
-        drawReferenceLine(g, resultAnchor, edgeToward(target,resultAnchor), EXPRESSION, true);
+        resultAnchor = ConnectionRoute.outsideCards(source,cards());
+        drawFloatingReference(g,resultAnchor,target,EXPRESSION);
         drawDiamond(g,resultAnchor,6);
     }
 
@@ -936,18 +956,18 @@ final class DiagramCanvas extends Canvas {
         g.strokePolygon(xs,ys,4);
     }
 
-    private static Point2D outside(Rectangle2D target, Point2D origin) {
-        Rectangle2D clearance = new Rectangle2D(target.getMinX()-10,target.getMinY()-10,
-            target.getWidth()+20,target.getHeight()+20);
-        return clearance.contains(origin) ? edgeToward(clearance,origin) : origin;
-    }
-
-    private static Point2D edgeToward(Rectangle2D target, Point2D point) {
-        double halfWidth = target.getWidth()/2, halfHeight = target.getHeight()/2;
-        Point2D center = new Point2D(target.getMinX()+halfWidth,target.getMinY()+halfHeight);
-        Point2D ray = point.subtract(center);
-        double factor = Math.max(Math.abs(ray.getX())/halfWidth, Math.abs(ray.getY())/halfHeight);
-        return factor == 0 ? center.add(0,-halfHeight) : center.add(ray.multiply(1/factor));
+    private void drawFloatingReference(GraphicsContext g, Point2D anchor, Rectangle2D target, Color color) {
+        Curve route = ConnectionRoute.toCard(anchor,target,cards());
+        if (route == null) {
+            drawOriginRing(g,ConnectionRoute.cardEdge(target,anchor));
+            return;
+        }
+        g.setStroke(color); g.setLineWidth(1.5);
+        g.setLineDashes(2.5,3.5);
+        strokeCurve(g,route);
+        g.setLineDashes();
+        var finalSegment = route.segments().getLast();
+        drawOpenArrowTip(g,finalSegment.c(),route.d());
     }
 
     private static void drawReferenceLine(GraphicsContext g, Point2D from, Point2D to, Color color, boolean dashed) {
@@ -955,6 +975,10 @@ final class DiagramCanvas extends Canvas {
         if (dashed) g.setLineDashes(2.5,3.5);
         g.strokeLine(from.getX(),from.getY(),to.getX(),to.getY());
         g.setLineDashes();
+        drawOpenArrowTip(g,from,to);
+    }
+
+    private static void drawOpenArrowTip(GraphicsContext g, Point2D from, Point2D to) {
         Point2D direction = to.subtract(from).normalize();
         Point2D base = to.subtract(direction.multiply(5));
         Point2D side = new Point2D(-direction.getY(), direction.getX()).multiply(3);
@@ -1061,13 +1085,17 @@ final class DiagramCanvas extends Canvas {
     private static void paintCurve(GraphicsContext g, Curve c, Color color, double width, boolean dashed) {
         g.setStroke(color); g.setLineWidth(width);
         g.setLineDashes(dashed ? new double[]{6,5} : new double[0]);
+        strokeCurve(g,c);
+        g.setLineDashes();
+    }
+
+    private static void strokeCurve(GraphicsContext g, Curve c) {
         g.beginPath(); g.moveTo(c.a().getX(),c.a().getY());
         for (var segment : c.segments()) {
             var b = segment.b(); var control = segment.c(); var end = segment.d();
             g.bezierCurveTo(b.getX(), b.getY(), control.getX(), control.getY(), end.getX(), end.getY());
         }
         g.stroke();
-        g.setLineDashes();
     }
     private static void partialWire(GraphicsContext g, RewireVisual wire) {
         g.setStroke(wire.color()); g.setLineWidth(3);
