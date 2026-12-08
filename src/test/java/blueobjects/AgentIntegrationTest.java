@@ -95,10 +95,17 @@ public class AgentIntegrationTest {
                     && pausedStops.contains(Kind.CONSTRUCTOR_EXIT),
                 "Paused stops must include initialization, the new value and the field write in execution order");
             check(transfer && back && exceptionExit && implicitExit, "Missing call, return or exception-unwind event");
+            Binding fieldOrigin = new Binding(BindingKind.FIELD,a.id(),"Scenario$Counter.next");
             check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".increase()")
-                    && f.field().endsWith(".next")), "A verified direct field access should carry the call");
+                    && fieldOrigin.equals(f.origins().receiver())), "A verified direct field access should carry the call");
+            check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().contains(".checkArgument(")
+                    && fieldOrigin.equals(f.origins().receiver()) && f.origins().arguments().isEmpty()),
+                "The receiver survives a nested argument evaluation and the returned argument has no invented slot");
             check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".read()")
-                    && f.field().isEmpty()), "A call via a local alias must not claim it read a field");
+                    && new Binding(BindingKind.VARIABLE,a.id(),"alias").equals(f.origins().receiver())),
+                "A call via a local alias must use that binding, even with the same object in a field");
+            check(entries.stream().anyMatch(f -> f.from()==a.id() && f.to()==b.id() && f.method().endsWith(".read()")
+                    && f.origins().receiver()==null), "A receiver from merged branches must use a neutral path");
             check(rewires.size()==3, "Expected exactly three reference updates, got " + rewires.size());
             long replacement = rewires.get(0).to();
             check(rewires.get(0).previousTarget()==b.id() && replacement!=0 && replacement!=b.id()

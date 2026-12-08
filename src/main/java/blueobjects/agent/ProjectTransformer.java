@@ -23,8 +23,10 @@ final class ProjectTransformer implements ClassFileTransformer {
     private static final Method NEW_RESULT = new Method("newResult", "(Ljava/lang/Object;)V");
     private static final Method DISCARD_RESULT = new Method("discardResult", "(Ljava/lang/Object;)V");
     private static final Method LOCAL_WRITE = new Method("localWritten", "(Ljava/lang/Object;Ljava/lang/String;Z)V");
-    private static final Method CALL_FROM_FIELD = new Method("callFromField",
-        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/String;Ljava/lang/String;)V");
+    private static final Method READ_REFERENCE = new Method("readReference",
+        "(Ljava/lang/Object;Ljava/lang/Object;ILjava/lang/String;)V");
+    private static final Method INVOKE_WITH_ORIGINS = new Method("invokeWithOrigins",
+        "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V");
     private static final Method BEFORE_REFERENCE = new Method("beforeReferenceWrite", "(Ljava/lang/Object;Ljava/lang/String;)J");
     private static final Method REFERENCE = new Method("referenceWritten", "(JLjava/lang/Object;Ljava/lang/Object;Ljava/lang/String;)V");
     private final Path project;
@@ -59,6 +61,7 @@ final class ProjectTransformer implements ClassFileTransformer {
             if (name.substring(name.lastIndexOf('/') + 1).startsWith("__SHELL"))
                 return instrumentShellResults(reader, name);
             var variables = MethodVariables.read(reader);
+            var referenceReads = ReferenceReads.read(reader);
             // Preserve existing stack-map frames. The new exception handler uses no locals.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
@@ -71,6 +74,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                     Type[] arguments = Type.getArgumentTypes(descriptor);
                     Type returnType = Type.getReturnType(descriptor);
                     MethodVariables methodVariables = variables.get(method + descriptor);
+                    ReferenceReads.Sites sites = referenceReads.getOrDefault(method + descriptor, ReferenceReads.Sites.EMPTY);
                     String names = String.join("|", methodVariables.parameterNames());
                     // The analyzer sees the original instructions and slot numbers.
                     var analyzer = new MethodAnalyzer(name, access, method, descriptor);
@@ -78,8 +82,6 @@ final class ProjectTransformer implements ClassFileTransformer {
                     AdviceAdapter advice = new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
                         private final Label start = new Label(), end = new Label(), handler = new Label();
                         private boolean entered;
-                        private int thisAt = -1, fieldAt = -1;
-                        private String receiverField;
                         @Override protected void onMethodEnter() {
                             push(Type.getObjectType(name));
                             if ((access & Opcodes.ACC_STATIC) != 0) visitInsn(ACONST_NULL);
@@ -110,14 +112,8 @@ final class ProjectTransformer implements ClassFileTransformer {
                             mark(start);
                             entered = true;
                         }
-                        @Override public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
-                            // A control-flow merge can change where the receiver came from.
-                            thisAt = fieldAt = -1;
-                            super.visitFrame(type, numLocal, local, numStack, stack);
-                        }
                         @Override public void visitVarInsn(int opcode, int index) {
                             int after = position.getMinSize();
-                            if (opcode == ALOAD && index == 0 && (access & Opcodes.ACC_STATIC) == 0) thisAt = after;
                             Object value = analyzer.stack == null || analyzer.stack.isEmpty() ? null : analyzer.stack.getLast();
                             var slot = entered && opcode == ASTORE && (value instanceof String || value == Opcodes.NULL)
                                 ? methodVariables.storedReference(index, after) : null;
@@ -128,6 +124,21 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 push(slot.parameter());
                                 invokeStatic(TRACE, LOCAL_WRITE);
                             }
+                            if (entered && opcode == ALOAD && sites.reads().contains(after)) recordLocalRead(index, after);
+                        }
+                        private void recordLocalRead(int index, int after) {
+                            if (analyzer.locals == null || index >= analyzer.locals.size()
+                                    || !(analyzer.locals.get(index) instanceof String)) return;
+                            boolean isThis = index == 0 && (access & Opcodes.ACC_STATIC) == 0;
+                            int size = index < 4 ? 1 : index < 256 ? 2 : 4;
+                            var sourceSlot = methodVariables.storedReference(index, after-size);
+                            if (!isThis && sourceSlot == null) return;
+                            dup();
+                            super.visitInsn(ACONST_NULL);
+                            swap();
+                            push(after);
+                            push(isThis ? "" : sourceSlot.name());
+                            invokeStatic(TRACE, READ_REFERENCE);
                         }
                         @Override public void visitInsn(int opcode) {
                             if (entered && opcode == POP && analyzer.stack != null && !analyzer.stack.isEmpty()
@@ -162,14 +173,14 @@ final class ProjectTransformer implements ClassFileTransformer {
                             boolean newResult = entered && retainsNewValue(analyzer.stack, opcode, method, descriptor);
                             int size = opcode == INVOKEINTERFACE ? 5 : 3;
                             sampleLocals(size);
-                            if (entered && fieldAt >= 0 && fieldAt + size == position.getMinSize()
-                                    && (opcode == INVOKEVIRTUAL || opcode == INVOKEINTERFACE)
-                                    && Type.getArgumentTypes(descriptor).length == 0) {
-                                dup(); // The actual invocation receiver remains on the stack.
-                                loadThis();
-                                push(receiverField);
-                                push(method + "()");
-                                invokeStatic(TRACE, CALL_FROM_FIELD);
+                            String sources = sites.invocations().get(position.getMinSize());
+                            if (entered && sources != null) {
+                                String[] params = Arrays.stream(Type.getArgumentTypes(descriptor))
+                                    .map(Type::getClassName).toArray(String[]::new);
+                                push(owner.replace('/', '.'));
+                                push(MethodNames.memberKey(MethodNames.signature("", method, params)));
+                                push(sources);
+                                invokeStatic(TRACE, INVOKE_WITH_ORIGINS);
                             }
                             super.visitMethodInsn(opcode, owner, method, descriptor, isInterface);
                             if (newResult) {
@@ -183,10 +194,15 @@ final class ProjectTransformer implements ClassFileTransformer {
                             super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
                         }
                         @Override public void visitFieldInsn(int opcode, String owner, String field, String type) {
-                            if (opcode == GETFIELD && thisAt >= 0 && thisAt + 3 == position.getMinSize()
-                                    && (type.startsWith("L") || type.startsWith("["))) {
-                                fieldAt = position.getMinSize();
-                                receiverField = owner.replace('/', '.') + "." + field;
+                            int after = position.getMinSize();
+                            if (entered && opcode == GETFIELD && sites.reads().contains(after)) {
+                                dup(); // Retain the actual owner without reading its field twice.
+                                super.visitFieldInsn(opcode, owner, field, type);
+                                super.visitInsn(DUP_X1); // value, owner, value
+                                push(after);
+                                push(owner.replace('/', '.') + "." + field);
+                                invokeStatic(TRACE, READ_REFERENCE);
+                                return;
                             }
                             // Capture the old identity before the write, and report only after
                             // success. Keeping values on the operand stack preserves user locals

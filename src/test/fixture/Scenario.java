@@ -19,8 +19,15 @@ public class Scenario {
             try { next.fail(); } catch (IllegalStateException expected) {}
             try { next.implicitFailure(); } catch (ArithmeticException expected) {}
             next.increase();
+            next.checkArgument(self(), 4L);
             Counter alias = next;
-            return alias.read();
+            int measured = alias.read();
+            if ((number > 0 ? alias : this).read() != measured) throw new AssertionError("Wrong receiver");
+            return measured;
+        }
+        Counter self() { return this; }
+        void checkArgument(Counter value, long number) {
+            if (value == this || number != 4) throw new AssertionError("Arguments changed");
         }
         int read() { return number; }
         void fail() { throw new IllegalStateException("expected"); }

@@ -43,6 +43,11 @@ public final class ValueFlowIntegrationTest {
             List<Frame> on=collect(session,ready.sequence(),project.resolve("values-on-done"),true);
 
             Frame call = find(on,Kind.ENTER,"inspect");
+            check(new Binding(BindingKind.FIELD,call.from(),"ValueScenario$Sender.receiver").equals(call.origins().receiver()),
+                "The receiver comes from receiver even though the argument field is read later");
+            Binding argument = new Binding(BindingKind.FIELD,call.from(),"ValueScenario$Sender.original");
+            check(call.origins().arguments().equals(List.of(new ArgumentOrigin("first",piece,argument),
+                new ArgumentOrigin("second",piece,argument))), "Argument origins belong to their consumed slots");
             List<TransferValue> values=call.transfer().values();
             check(values.size() == Wire.MAX_TRANSFER_VALUES && call.transfer().omitted()==1,"Bounded value packet");
             check(values.get(0).parameter().equals("first") && values.get(1).parameter().equals("second")

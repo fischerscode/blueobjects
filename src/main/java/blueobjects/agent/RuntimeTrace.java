@@ -59,7 +59,8 @@ public final class RuntimeTrace {
         final String method;
         List<MethodReference> references;
         long returned;
-        CallSource nextCallSource;
+        Map<Integer, ReadReference> reads;
+        Invocation nextInvocation;
 
         Call(long object, String method, List<MethodReference> references) {
             this.object = object;
@@ -67,7 +68,8 @@ public final class RuntimeTrace {
             this.references = references;
         }
     }
-    private record CallSource(long target, String member, String field) {}
+    private record ReadReference(long target, Binding binding) {}
+    private record Invocation(String owner, String member, ReadReference receiver, ReadReference[] arguments) {}
     private record RawTransfer(Object[] values, String names, int primitiveMask, int count) {}
     private record BenchKey(String scope, String name) {}
     private static final class Tracked {
@@ -164,10 +166,17 @@ public final class RuntimeTrace {
         }
     }
 
-    public static void callFromField(Object receiver, Object owner, String symbolicField, String member) {
+    public static void readReference(Object owner, Object value, int site, String slot) {
         RuntimeTrace runtime = instance;
-        if (runtime == null || receiver == null || runtime.lease == null) return;
-        try { runtime.recordCallSource(receiver, owner, symbolicField, member); }
+        if (runtime == null) return;
+        try { runtime.recordRead(owner, value, site, slot); }
+        catch (RuntimeException | LinkageError ignored) {}
+    }
+
+    public static void invokeWithOrigins(String owner, String member, String sources) {
+        RuntimeTrace runtime = instance;
+        if (runtime == null) return;
+        try { runtime.prepareInvocation(owner, member, sources); }
         catch (RuntimeException | LinkageError ignored) {}
     }
 
@@ -306,7 +315,7 @@ public final class RuntimeTrace {
             if (active.method.isEmpty()) return;
             active.references = methodReferences(values, names, false);
             active.returned = 0;
-            active.nextCallSource = null;
+            active.nextInvocation = null;
         } finally { lock.unlock(); }
     }
 
@@ -338,18 +347,64 @@ public final class RuntimeTrace {
         return active == null || active.method.isEmpty() ? null : active;
     }
 
-    private void recordCallSource(Object receiver, Object owner, String symbolicField, String member) {
+    private void recordRead(Object owner, Object value, int site, String slot) {
         lock.lock();
         try {
             synchronizeLoader();
             Call active = activeCall();
             if (active == null) return;
-            long target = projectReference(receiver);
+            if (active.reads != null) active.reads.remove(site);
+            Control control = lease;
+            if (control == null || (control.delay() == 0 && !control.paused()) || !control.live()) return;
+            long target = projectReference(value);
             if (target == 0) return;
-            var field = resolveField(owner.getClass(), symbolicField);
-            if (field != null) active.nextCallSource = new CallSource(target, member,
-                field.getDeclaringClass().getName() + "." + field.getName());
+            Binding binding;
+            if (owner == null) {
+                binding = new Binding(slot.isEmpty() ? BindingKind.THIS : BindingKind.VARIABLE,
+                    active.object, slot.isEmpty() ? "this" : shorten(slot));
+            } else {
+                long holder = projectReference(owner);
+                if (holder == 0) return;
+                var field = resolveField(owner.getClass(), slot);
+                if (field == null) return;
+                binding = new Binding(BindingKind.FIELD, holder, field.getDeclaringClass().getName() + "." + field.getName());
+            }
+            if (active.reads == null) active.reads = new HashMap<>();
+            active.reads.put(site, new ReadReference(target, binding));
         } finally { lock.unlock(); }
+    }
+
+    private void prepareInvocation(String owner, String member, String sources) {
+        lock.lock();
+        try {
+            synchronizeLoader();
+            Call active = activeCall();
+            if (active == null || active.reads == null || active.reads.isEmpty()) return;
+            int[] sites = Arrays.stream(sources.split(",")).mapToInt(Integer::parseInt).toArray();
+            ReadReference receiver = active.reads.get(sites[0]);
+            ReadReference[] arguments = new ReadReference[sites.length - 1];
+            for (int i = 0; i < arguments.length; i++) arguments[i] = active.reads.get(sites[i+1]);
+            for (int site : sites) active.reads.remove(site);
+            active.nextInvocation = new Invocation(owner, member, receiver, arguments);
+        } finally { lock.unlock(); }
+    }
+
+    private CallOrigins origins(Invocation invocation, Class<?> actualOwner, String method, long target,
+                                Object[] arguments, String names) {
+        if (invocation == null || !invocation.member.equals(MethodNames.memberKey(method))) return CallOrigins.EMPTY;
+        if (invocation.receiver != null && invocation.receiver.target != target) return CallOrigins.EMPTY;
+        Binding receiver = invocation.receiver == null ? null : invocation.receiver.binding;
+        if (receiver == null && !invocation.owner.equals(actualOwner.getName())) return CallOrigins.EMPTY;
+        List<ArgumentOrigin> bindings = new ArrayList<>();
+        if (arguments != null) {
+            String[] parameters = names.split("\\|", -1);
+            for (int i = 0; i < Math.min(arguments.length, invocation.arguments.length); i++) {
+                ReadReference read = invocation.arguments[i];
+                if (read != null && read.target == projectReference(arguments[i]))
+                    bindings.add(new ArgumentOrigin(shorten(parameters[i]), read.target, read.binding));
+            }
+        }
+        return new CallOrigins(receiver, List.copyOf(bindings));
     }
 
     private void enterMethod(Class<?> owner, Object receiver, String method, Object[] arguments, String names, RawTransfer transfer) {
@@ -365,22 +420,21 @@ public final class RuntimeTrace {
             Call caller = stack.peek();
             if (caller != null && caller.method.isEmpty()) caller = null;
             long from = caller == null ? 0 : caller.object;
-            CallSource source = caller == null ? null : caller.nextCallSource;
-            if (caller != null) caller.nextCallSource = null;
+            Invocation source = caller == null ? null : caller.nextInvocation;
+            if (caller != null) caller.nextInvocation = null;
             Tracked tracked = receiver == null ? null : track(receiver);
             long target = tracked == null ? 0 : tracked.id;
+            CallOrigins origins = origins(source, owner, method, target, arguments, names);
             stack.push(new Call(target, method, methodReferences(arguments, names, true)));
             if (tracked != null && MethodNames.isConstructor(method)) {
                 // Superclass and this(...) constructor bodies share one receiver.
                 // Emit exactly one creation per identity, even across a constructor chain.
                 if (!tracked.creationObserved) {
                     tracked.creationObserved = true;
-                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "", transfer);
+                    event(Kind.CREATE, from, target, method, caller == null ? "" : caller.method, 0, "", transfer, 0, origins);
                 }
             } else {
-                boolean knownField = source != null && source.target == target && source.member.equals(MethodNames.memberKey(method));
-                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0,
-                    knownField ? source.field : "", transfer);
+                event(Kind.ENTER, from, target, method, caller == null ? "" : caller.method, 0, "", transfer, 0, origins);
             }
         } finally { lock.unlock(); }
     }
@@ -427,6 +481,11 @@ public final class RuntimeTrace {
 
     private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
                        String field, RawTransfer raw, long returned) {
+        event(kind, from, to, method, caller, previousTarget, field, raw, returned, CallOrigins.EMPTY);
+    }
+
+    private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
+                       String field, RawTransfer raw, long returned, CallOrigins origins) {
         if (tracedLoader != projectLoader) return;
         Control control = lease;
         if (control == null || !control.live() || (control.delay() == 0 && !control.paused())) return;
@@ -446,7 +505,7 @@ public final class RuntimeTrace {
             long eventReceiver = kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0;
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
                 duration, snapshot(eventReceiver, returned, transfer), activities(), completedGc, transfer,
-                Thread.currentThread().threadId(), returned));
+                Thread.currentThread().threadId(), returned, origins));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.

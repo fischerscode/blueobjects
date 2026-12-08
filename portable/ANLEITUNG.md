@@ -10,12 +10,15 @@
 | `summe()` | Jeder Knoten fragt seinen Nachfolger. Die Teilsummen fließen zurück. |
 | `vorneEinfuegen(5)` | Der bisherige Kopf wird an den neuen Knoten übergeben. |
 | `anhaengen(40)` | Der Aufruf wandert bis zum Abschluss und fügt dort einen neuen Knoten ein. |
+| `einfuegenUndVergleichen(5)` | Der Aufruf über `alterKopf` summiert die alte Kette. Der Aufruf über `erstes` startet am neuen Kopf. Bei der Ausgangsliste ergibt sich `60 → 65`. |
 | `vorneEntfernen()` | Der Pfeil der Liste wechselt zum nächsten Knoten. |
 | `beispielFuellen()` | Die Ausgangsliste wird wieder aufgebaut. |
 
 Bei `vorneEinfuegen(5)` bleibt der alte Kopf sichtbar. Der Konstruktor erhält eine Kopie dieser Referenz und speichert sie in `nachfolger`. Die violette Raute zeigt dann das Ergebnis von `new`, bis `erstes` die Referenz auf den neuen Knoten übernimmt. Die Referenzpfeile sind auch bei ausgeschaltetem **Werte** sichtbar.
 
 Gestrichelte Pfeile an Methoden zeigen Parameter und lokale Variablen. Während eines verschachtelten Aufrufs bleiben die Pfeile der wartenden Methode dezent sichtbar. Zeige auf eine Methodenreihe, um die Variablennamen zu sehen. Wenn BlueJ beim Übersetzen die Objektbank leert, leert sich auch die bisherige Ansicht.
+
+Der blaue Punkt folgt dem beobachteten Empfängerpfeil. Die kleine violette Raute begleitet eine Referenzübergabe. Bei mehreren Referenzwerten kannst du auf eine markierte Zielkarte zeigen, um den einzelnen Parameterpfeil zu sehen.
 
 **Folgen** bewegt die Kamera mit der Aktion. Mit dem Mausrad, **+** und **−** lässt sich zoomen. Ziehen am freien Hintergrund verschiebt den Ausschnitt. Die Prozent-Schaltfläche zeigt wieder alle Karten. **Folgen** kann nach manueller Navigation erneut eingeschaltet werden.
 
@@ -26,4 +29,4 @@ Drücke vor dem Aufruf **Pause** oder **Leertaste**. Mit **Schritt** oder **F8**
 ## Drittanbieter
 
 - BlueJ 6.0.1 einschließlich Java und JavaFX. Lizenzdateien im Verzeichnis `bluej`. [Original-Release](https://github.com/k-pet-group/BlueJ-Greenfoot/releases/tag/BLUEJ-RELEASE-6.0.1)
-- ASM und ASM Commons 9.9 unter BSD-3-Clause. Lizenztext in `blueobjects.jar` unter `META-INF/LICENSE-ASM.txt`.
+- ASM, ASM Commons, ASM Tree und ASM Analysis 9.9 unter BSD-3-Clause. Lizenztext in `blueobjects.jar` unter `META-INF/LICENSE-ASM.txt`.

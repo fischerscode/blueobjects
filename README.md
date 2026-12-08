@@ -27,6 +27,7 @@ Die Portable-Version öffnet das Projekt [Liste](examples/Liste/package.bluej). 
 
 - `summe()` addiert die Werte rekursiv. Mit **Werte** fließen die Zwischensummen zurück.
 - `vorneEinfuegen(5)` setzt einen Knoten vor den bisherigen Kopf. `anhaengen(40)` reicht den Wert bis zum Abschluss weiter.
+- `einfuegenUndVergleichen(5)` hält den bisherigen Kopf in `alterKopf`. Danach berechnet die Methode die Summe einmal über diesen Alias und einmal über das aktualisierte Feld `erstes`. Bei der Ausgangsliste ergibt sich `60 → 65`.
 - `vorneEntfernen()` löst den ersten Knoten aus der Liste. `leeren()` setzt die Liste auf einen Abschluss. `beispielFuellen()` baut die Ausgangsliste erneut auf.
 
 Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
@@ -37,8 +38,8 @@ Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
 - Attribute und String-/Primitive-Werte stehen direkt in der Karte. Objektbeziehungen erscheinen als gerichtete Kabel.
 - **Objekterzeugung:** Beim Initialisieren zeigt ein kleiner Kreis für `this` auf die neue Karte. Erst nach erfolgreichem Abschluss zeigt eine violette Raute den Referenzwert des `new`-Ausdrucks. Bei der Zuweisung übernimmt der tatsächliche Speicherplatz den Pfeil. Das Objektbanksymbol erscheint beim Eintragen in BlueJ. Konstruktoraufrufe über `this(...)` oder `super(...)` gehören zur selben Karte.
 - Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
-- Ein blauer Punkt fließt bei Aufrufen zum Empfänger, ein grüner bei der Rückkehr ohne sichtbaren Referenzwert. Ein beobachteter direkter Feldzugriff nutzt das Feldkabel. Für andere Aufrufe gibt es einen eigenen Weg.
-- Violette Pfeile während einer Übergabe zeigen auf die bereits vorhandenen Objektkarten. Beim Empfänger erscheint der Pfeil am Parameter. Vorhandene Bindungen bleiben sichtbar. **Werte** blendet zusätzlich kleine Beschriftungen für primitive Werte und Strings ein.
+- Ein blauer Punkt fließt zum Empfänger. Sein Weg folgt dem tatsächlich gelesenen Feld oder der lokalen Variable, auch bei Aufrufen mit Argumenten. Wo die Herkunft offenbleibt, zeigt ein neutraler Weg den Aufruf zwischen den beteiligten Karten. Die Rückkehr hat ihren eigenen Weg zur aufrufenden Methode.
+- Eine violette Raute begleitet den Aufruf, wenn er Referenzwerte übergibt. Ist ein gelesener Speicherplatz belegt und weiterhin im Diagramm vorhanden, wird sein Anschluss kurz markiert. Bei mehreren Zielen genügt zunächst je ein Zielring. Beim Zeigen auf eine markierte Karte erscheint der zugehörige Pfeil mit den Parameternamen im Tooltip. Nach der Ankunft zeigen die Parameterpfeile zu diesen Karten. **Werte** blendet zusätzlich kleine Beschriftungen für primitive Werte und Strings ein.
 - Gestrichelte Pfeile zeigen beobachtete Referenzen aus Parametern und lokalen Variablen. Beim Wechsel in einen verschachtelten Aufruf bleiben die Pfeile der wartenden Methode an ihrem Platz und werden dezenter. Beim Zeigen auf die Methodenreihe erscheinen die Variablennamen.
 - **Folgen** schwenkt und zoomt sanft auf die beteiligten Objekte. Mit dem Mausrad oder den Zoomschaltflächen lässt sich der Ausschnitt manuell ändern. Den Hintergrund ziehen verschiebt die Ansicht. Die Prozent-Schaltfläche passt alle Karten ins Fenster ein.
 - **Pause** oder **Leertaste** hält die Ausführung an einer beobachteten Stelle. **Schritt** oder **F8** zeigt das nächste beobachtete Ereignis und hält danach wieder an. Wurde mitten in einer Animation pausiert, zeigt der erste Klick den aktuellen Schritt zu Ende.
@@ -61,7 +62,7 @@ BlueJ JVM                                   Projekt-JVM
 ```
 
 - Die Erweiterung registriert den Agenten für zukünftige Projekt-VMs über BlueJs interne Argumentliste. Der Portable-Starter gibt die Argumente ausdrücklich mit. Ein dynamisches Attach ist nicht nötig; Schülerquellcode wird nicht verändert.
-- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, Konstruktoren, den Ergebniswert von `new` sowie direkte Zuweisungen an Referenzattribute und lokale Referenzvariablen. Die BlueJ-Laufzeit `ExecServer` meldet die Registrierung, Entfernung und das Leeren der Objektbank beim Wechsel des Klassenladers.
+- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, Konstruktoren, den Ergebniswert von `new` sowie direkte Zuweisungen an Referenzattribute und lokale Referenzvariablen. Die Operandenanalyse bestimmt für Aufrufe, an welchen Lesestellen Empfänger und Argumente geladen wurden. Die BlueJ-Laufzeit `ExecServer` meldet die Registrierung, Entfernung und das Leeren der Objektbank beim Wechsel des Klassenladers.
 - Vor einer Referenzzuweisung liest der Agent bei geöffneter, verlangsamter Anzeige das alte Referenzziel; das Ereignis wird erst nach erfolgreichem Schreiben erzeugt. Strings sind dabei Werte, keine Objekte im Diagramm.
 - Die Identitätsregistrierung und die zusätzlichen Objektbank-Zuordnungen verwenden schwache Referenzen. Das Diagramm hält Objekte nicht am Leben. Nach dem Garbage Collector verschwinden Knoten und ihre Verbindungen aus dem Diagramm.
 - Beide VMs tauschen nur lokale, atomisch geschriebene Dateien aus. Pro Ereignis wartet der User-Thread auf die Animationsbestätigung. Heartbeats und Zeitlimits verhindern unbegrenztes Warten auf ein geschlossenes Fenster. Die reguläre Installation nutzt `~/.blueobjects/`, die Portable-Version ihren eigenen temporären Laufzeitordner.
@@ -70,7 +71,7 @@ BlueJ JVM                                   Projekt-JVM
 
 - Kompiliert für BlueJ 6.0.1 und Java 21. Die ursprüngliche portable Variante wurde auf Windows mit verbundener Projekt-VM gestartet.
 - Maximal 60 Objekte, 20 Felder und 40 deklarierte Methoden pro Objekt pro Frame. Bibliotheksobjekte und Arrays erscheinen als Typ bzw. Länge, nicht als vollständige Diagrammobjekte.
-- Direkte parameterlose Aufrufe über `this.feld` können entlang des beobachteten Feldkabels dargestellt werden. Ein Aufruf über eine lokale Kopie erhält seinen eigenen Weg zur Zielmethode.
+- Ein Empfängerpfad setzt eine eindeutig bestimmbare Lesestelle und eine sichtbare passende Bindung voraus. Bedingte Ausdrücke mit mehreren möglichen Quellen, fertige Methodenergebnisse und Bibliotheksübergänge können einen neutralen Aufrufweg ergeben.
 - Wertpakete gibt es in den Animationsstufen für instrumentierte Aufrufe, Rückgaben und den zuerst beobachteten Konstruktorrumpf. **Originaltempo** erzeugt keine Wertpakete. Bibliotheksreferenzen erhalten eine Identitätsmarke, aber keine eigene Objektkarte.
 - Direkte Attributzuweisungen sind animiert. Referenzänderungen über nicht instrumentierte Bibliotheken, Reflection oder Arrays erscheinen in regulären Momentaufnahmen, ohne eigene Zuweisungsanimation.
 - Grau zeigt fehlende Erreichbarkeit im **sichtbaren** Objektgraphen. Für lokale Variablen werden Debug-Informationen benötigt. Statische Felder, Bibliotheken und der BlueJ-Debugger können weitere Referenzen halten. Bei einer Freigabe durch die JVM verschwindet die Karte.
@@ -78,7 +79,7 @@ BlueJ JVM                                   Projekt-JVM
 
 ## Build
 
-Benötigt werden JDK 21+, `lib` einer BlueJ-6-Installation (BlueJ und JavaFX) und [ASM 9.9](https://central.sonatype.com/artifact/org.ow2.asm/asm/9.9) sowie [ASM Commons 9.9](https://central.sonatype.com/artifact/org.ow2.asm/asm-commons/9.9) im Verzeichnis `ASM_DIR`.
+Benötigt werden JDK 21+, `lib` einer BlueJ-6-Installation (BlueJ und JavaFX) und die vier ASM-JARs `asm`, `asm-commons`, `asm-tree` und `asm-analysis` in Version 9.9 im Verzeichnis `ASM_DIR`. [ASM](https://asm.ow2.io/)
 
 ```bash
 export JAVA_HOME=/path/to/jdk-21

@@ -37,6 +37,7 @@ final class DiagramCanvas extends Canvas {
     private boolean detailHintInstalled;
     private ValueFlowOverlay.Layout valueLayout;
     private Point2D resultAnchor;
+    private Point2D parameterAnchor;
     private double mouseX = Double.NaN, mouseY = Double.NaN;
     private boolean showValues;
     private long hoveredId;
@@ -63,13 +64,15 @@ final class DiagramCanvas extends Canvas {
         setOnMouseMoved(event -> {
             mouseX = event.getX();
             mouseY = event.getY();
-            updateHoverHint();
+            if (showingParameterTransfer() && transferredParameters.size() > 1) draw();
+            else updateHoverHint();
             setCursor(hoveredId == 0 ? Cursor.OPEN_HAND : Cursor.HAND);
         });
         setOnMouseExited(event -> {
             mouseX = Double.NaN;
             mouseY = Double.NaN;
-            updateHoverHint();
+            if (showingParameterTransfer() && transferredParameters.size() > 1) draw();
+            else updateHoverHint();
         });
         setOnMousePressed(event -> {
             if (event.getButton() != MouseButton.PRIMARY && event.getButton() != MouseButton.MIDDLE) return;
@@ -146,6 +149,11 @@ final class DiagramCanvas extends Canvas {
         Rectangle2D bounds = union(cardBounds(frame.from()),cardBounds(frame.to()));
         bounds = union(bounds,cardBounds(frame.previousTarget()));
         bounds = union(bounds,cardBounds(frame.resultReference()));
+        Binding origin = frame.origins().receiver();
+        if (origin != null) bounds = union(bounds,cardBounds(origin.object()));
+        for (long target : transferredParameters) bounds = union(bounds,cardBounds(target));
+        for (ArgumentOrigin argument : frame.origins().arguments())
+            bounds = union(bounds,cardBounds(argument.binding().object()));
         if (showValues) {
             for (TransferValue value : frame.transfer().values())
                 if (value.reference() != 0) bounds = union(bounds,cardBounds(value.reference()));
@@ -258,6 +266,8 @@ final class DiagramCanvas extends Canvas {
                 + (constructing(n) ? " (wird initialisiert)" : n.visiblyReachable() ? "" : " (ohne sichtbare Wurzel)")).toList());
         if (frame != null && nodes.containsKey(frame.resultReference()))
             summary += ". " + resultHint();
+        if (frame != null && frame.origins().receiver() != null)
+            summary += ". Empfänger gelesen aus " + bindingName(frame.origins().receiver());
         if (showValues && frame != null && !frame.transfer().isEmpty()) {
             List<String> values = new ArrayList<>();
             for (TransferValue value : frame.transfer().values()) {
@@ -305,6 +315,17 @@ final class DiagramCanvas extends Canvas {
     private String referenceHint(Point2D pointer) {
         if (frame == null || !Double.isFinite(pointer.getX())) return "";
         if (resultAnchor != null && pointer.distance(resultAnchor) <= 11) return resultHint();
+        if (parameterAnchor != null && pointer.distance(parameterAnchor) <= 10)
+            return String.join("\n", transferredParameters.stream().map(this::parameterHint).toList());
+        Binding receiver = frame.origins().receiver();
+        if (receiver != null) {
+            Point2D start = bindingAnchor(receiver,frame.to());
+            if (start != null && pointer.distance(start) <= 10) return "Empfänger über " + bindingName(receiver);
+        }
+        if (showingParameterTransfer() && transferredParameters.size() > 1) {
+            long target = transferTargetAt(pointer);
+            if (target != 0) return parameterHint(target);
+        }
         for (Node n : nodes.values()) {
             Point2D p = positions.get(n.id());
             if (n.onBench() && pointer.distance(benchAnchor(p)) <= 11) return "Objektbank → " + n.name();
@@ -312,6 +333,30 @@ final class DiagramCanvas extends Canvas {
                 return (constructing(n) ? "Konstruktor · this → " : "Empfänger · this → ") + n.name();
         }
         return methodHint(pointer);
+    }
+
+    private String bindingName(Binding binding) {
+        Node owner = nodes.get(binding.object());
+        if (binding.kind() == BindingKind.FIELD) {
+            int row = fieldRow(owner,binding.slot());
+            if (row >= 0) return owner.name() + "." + owner.fields().get(row).name();
+        }
+        return binding.slot();
+    }
+
+    private String parameterHint(long target) {
+        Node node = nodes.get(target);
+        if (node == null || receivingActivity == null) return "";
+        List<String> labels = new ArrayList<>();
+        for (MethodReference reference : receivingActivity.references()) {
+            if (reference.parameter() && reference.target() == target)
+                labels.add("Parameter " + reference.name() + " → " + node.name());
+        }
+        for (ArgumentOrigin argument : frame.origins().arguments()) {
+            if (argument.target() == target && bindingAnchor(argument.binding(),target) != null)
+                labels.add(argument.parameter() + " aus " + bindingName(argument.binding()));
+        }
+        return String.join("\n",labels);
     }
 
     private String methodHint(Point2D pointer) {
@@ -620,12 +665,40 @@ final class DiagramCanvas extends Canvas {
             : p.add(W-19, methodsStart(node) + (index+.5)*METHOD);
     }
 
-    private Curve callFieldCurve() {
-        if (frame.kind() != Kind.ENTER || frame.field().isEmpty()) return null;
-        Node source = nodes.get(frame.from()), target = nodes.get(frame.to());
-        int row = fieldRow(source,frame.field());
-        return row < 0 || target == null || source.fields().get(row).target() != target.id()
-            ? null : reference(source,row,target);
+    private Curve bindingCurve(Binding binding, long targetId) {
+        Node target = nodes.get(targetId);
+        if (target == null) return null;
+        if (binding.kind() == BindingKind.FIELD) {
+            Node source = nodes.get(binding.object());
+            int row = fieldRow(source,binding.slot());
+            return row < 0 || source.fields().get(row).target() != targetId ? null : reference(source,row,target);
+        }
+        if (binding.kind() != BindingKind.VARIABLE || !showMethods) return null;
+        for (Activity caller : frame.activities()) {
+            if (caller == receivingActivity || caller.thread()!=frame.thread() || caller.object()!=binding.object()
+                    || !caller.method().equals(frame.caller())) continue;
+            if (caller.references().stream().noneMatch(r -> r.name().equals(binding.slot()) && r.target()==targetId))
+                return null;
+            if (caller.object() == 0) {
+                Point2D start = detachedMethodAnchor(caller);
+                if (start == null) return null;
+                Point2D end = edgeToward(cardBounds(targetId),start);
+                return new Curve(start,start,end,end);
+            }
+            Point2D row = methodPoint(caller.object(),caller.method());
+            Point2D end = positions.get(targetId);
+            return row == null ? null : sideCurve(positions.get(caller.object()),end,row.getY(),end.getY()+HEADER*.72);
+        }
+        return null;
+    }
+
+    private Point2D bindingAnchor(Binding binding, long target) {
+        if (binding.kind() == BindingKind.THIS) {
+            Point2D position = positions.get(target);
+            return binding.object() == target && position != null ? thisAnchor(position) : null;
+        }
+        Curve curve = bindingCurve(binding,target);
+        return curve == null ? null : curve.a();
     }
 
     private Curve directCurve() {
@@ -752,25 +825,66 @@ final class DiagramCanvas extends Canvas {
         drawParameterTransfer(g, moving);
     }
 
+    private boolean showingParameterTransfer() {
+        return !transferredParameters.isEmpty() && (progress < .70 || !showMethods);
+    }
+
+    private long transferTargetAt(Point2D pointer) {
+        for (long id : transferredParameters) {
+            Rectangle2D target = cardBounds(id);
+            if (target != null && target.contains(pointer)) return id;
+        }
+        return 0;
+    }
+
     private void drawParameterTransfer(GraphicsContext g, Point2D moving) {
-        if (transferredParameters.isEmpty()) return;
-        if (showMethods && progress >= .70) return;
+        if (!showingParameterTransfer()) return;
         Point2D source = moving;
-        boolean hasCallPoint = moving != null && (isCall() || hasCreator());
         if (source == null) {
             Rectangle2D receiver = cardBounds(frame.to());
             source = receiver == null ? new Point2D(38,20)
                 : new Point2D(receiver.getMinX()+W/2,receiver.getMinY()-25);
         }
-        boolean drewArrow = false;
+        parameterAnchor = source.add(0,15);
+        long tethered = transferredParameters.size()==1 ? transferredParameters.iterator().next()
+            : transferTargetAt(camera.toWorld(mouseX,mouseY));
+        g.save();
+        if (showMethods && progress > .55) {
+            double leaving = Math.min(1,(progress-.55)/.15);
+            g.setGlobalAlpha(1-.8*smooth(leaving));
+        }
         for (long id : transferredParameters) {
             Rectangle2D target = cardBounds(id);
             if (target == null) continue;
-            Point2D start = outside(target, source);
-            drawReferenceLine(g, start, edgeToward(target,start), EXPRESSION, true);
-            drewArrow = true;
+            Point2D start = outside(target,parameterAnchor);
+            Point2D destination = edgeToward(target,start);
+            if (id == tethered) drawReferenceLine(g,start,destination,EXPRESSION,true);
+            else drawOriginRing(g,destination);
         }
-        if (!hasCallPoint && drewArrow) dot(g,source,EXPRESSION);
+        drawDiamond(g,parameterAnchor,5.5);
+        g.restore();
+        if (progress < .42) {
+            g.save();
+            g.setGlobalAlpha(1-smooth(Math.max(0,(progress-.20)/.22)));
+            Set<Point2D> marked = new HashSet<>();
+            for (ArgumentOrigin argument : frame.origins().arguments()) {
+                Point2D anchor = bindingAnchor(argument.binding(),argument.target());
+                if (anchor == null || !marked.add(anchor)) continue;
+                if (argument.binding().kind() == BindingKind.THIS && !showReceiverReference(nodes.get(argument.target()))) {
+                    Point2D card = positions.get(argument.target());
+                    drawReferenceLine(g,anchor.add(6,0),card.add(0,40),EXPRESSION,true);
+                }
+                drawOriginRing(g,anchor);
+            }
+            g.restore();
+        }
+    }
+
+    private static void drawOriginRing(GraphicsContext g, Point2D origin) {
+        g.setStroke(Color.WHITE); g.setLineWidth(4);
+        g.strokeOval(origin.getX()-6,origin.getY()-6,12,12);
+        g.setStroke(EXPRESSION); g.setLineWidth(1.7);
+        g.strokeOval(origin.getX()-6,origin.getY()-6,12,12);
     }
 
     private void drawResultReference(GraphicsContext g, Point2D moving) {
@@ -790,10 +904,15 @@ final class DiagramCanvas extends Canvas {
         }
         resultAnchor = outside(target,source);
         drawReferenceLine(g, resultAnchor, edgeToward(target,resultAnchor), EXPRESSION, true);
-        double x = resultAnchor.getX(), y = resultAnchor.getY();
-        double[] xs = {x, x+6, x, x-6}, ys = {y-6, y, y+6, y};
+        drawDiamond(g,resultAnchor,6);
+    }
+
+    private static void drawDiamond(GraphicsContext g, Point2D origin, double radius) {
+        double x = origin.getX(), y = origin.getY();
+        double[] xs = {x, x+radius, x, x-radius}, ys = {y-radius, y, y+radius, y};
         g.setFill(Color.WHITE);
         g.setStroke(EXPRESSION);
+        g.setLineWidth(1.5);
         g.fillPolygon(xs,ys,4);
         g.strokePolygon(xs,ys,4);
     }
@@ -837,6 +956,7 @@ final class DiagramCanvas extends Canvas {
 
     private void draw() {
         resultAnchor = null;
+        parameterAnchor = null;
         GraphicsContext g = getGraphicsContext2D();
         double w = getWidth(), h = getHeight();
         g.setFill(Color.WHITE); g.fillRect(0,0,w,h);
@@ -864,8 +984,9 @@ final class DiagramCanvas extends Canvas {
         double reveal = birthReveal();
         Curve creation = birthAnimating() ? creationCurve() : null;
         RewireVisual rewire = rewireVisual();
-        Curve fieldPath = callFieldCurve();
-        Curve callPath = fieldPath != null ? fieldPath : isCall() ? directCurve() : null;
+        Binding receiver = frame.origins().receiver();
+        Curve receiverPath = frame.kind() == Kind.ENTER && receiver != null ? bindingCurve(receiver,frame.to()) : null;
+        Curve callPath = receiverPath != null ? receiverPath : isCall() ? directCurve() : null;
         Point2D moving = isCall() || frame.kind() == Kind.CREATE
             ? transferPoint(callPath,creation) : null;
         valueLayout = layoutValues(moving);
@@ -879,19 +1000,20 @@ final class DiagramCanvas extends Canvas {
                 boolean rewired = wasRewired(node,node.fields().get(i));
                 boolean updating = rewired && isRewiring();
                 Curve curve = reference(node, i, target);
-                boolean dispatch = travelling && fieldPath != null && fieldPath.equals(curve);
                 boolean orphan = !node.visiblyReachable();
-                Color wireColor = rewired || dispatch ? ACTION : orphan ? UNREACHABLE_OUTLINE : EDGE;
-                paintCurve(g, curve, wireColor, dispatch ? 2.8 : updating ? 1.25 : rewired ? 2.3 : 1.8,
-                    orphan || updating);
+                Color wireColor = rewired ? ACTION : orphan ? UNREACHABLE_OUTLINE : EDGE;
+                paintCurve(g, curve, wireColor, updating ? 1.25 : rewired ? 2.3 : 1.8, orphan || updating);
                 arrow(g, curve, wireColor);
             }
         }
-        if (travelling && callPath != null && fieldPath == null)
-            paintCurve(g,callPath,eventColor(),2,true);
+        if (travelling && callPath != null && receiverPath == null) paintCurve(g,callPath,EDGE,1.7,true);
         if (rewire != null) partialWire(g, rewire);
         if (creation != null && progress < .45) paintCurve(g,creation,ACTION,1.8,true);
         drawMethodReferences(g, reveal);
+        if (receiverPath != null) {
+            paintCurve(g,receiverPath,ACTION,travelling ? 2.8 : 1.8,receiver.kind()!=BindingKind.FIELD);
+            arrow(g,receiverPath,ACTION);
+        }
         for (Node node : nodes.values()) {
             if (birthAnimating() && node.id()==birthObject && reveal < 1) drawBirthCard(g,node,reveal);
             else card(g,node);
