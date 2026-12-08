@@ -1,4 +1,4 @@
-# BlueObjects 0.2.0 – BlueJ 6.0.1 (Windows, x64)
+# BlueObjects 0.3.0 – BlueJ 6.0.1 (Windows, x64)
 
 1. ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Java-Installation und Administratorrechte sind nicht nötig.
@@ -14,7 +14,9 @@ Auf der Objektbank am Listenobjekt ausprobieren:
 | `summe()` | Methodenaufrufe und Rückgaben |
 | `anhaengen(40)` | Neue Verbindung in der Kette |
 | `vorneEinfuegen(5)` | Die erste Referenz wechselt |
-| `vorneEntfernen()` | Die erste Verbindung löst sich und verbindet sich mit dem nächsten Element; unreferenzierte Objekte verschwinden nach dem Garbage Collector |
+| `vorneEntfernen()` | Die erste Verbindung löst sich und verbindet sich mit dem nächsten Element; der alte Knoten wird grau |
+
+Nach `vorneEntfernen()`: Auf **GC** mit dem Papierkorb-Symbol klicken. Java bekommt eine Anfrage zur Garbage Collection. Grau bedeutet „ohne sichtbare Wurzel“; andere Referenzen, etwa in lokalen Variablen, können ein Objekt weiterhin am Leben halten. Es verschwindet erst, wenn es tatsächlich eingesammelt wurde.
 
 Das Symbol mit dem Auge blendet Methoden ein/aus, das Raster-Symbol ordnet die Objekte neu an. Der Regler verändert das Tempo. Die letzte Stufe führt ohne künstliche Verzögerung aus.
 

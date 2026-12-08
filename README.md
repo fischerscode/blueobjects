@@ -4,7 +4,7 @@ BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die 
 
 ## Windows Portable
 
-Die Version 0.2.0 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-0.2.0-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und beide Beispiele sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
+Die Version 0.3.0 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-0.3.0-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und beide Beispiele sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
 
 ## Installation in bestehendem BlueJ 6.0.1
 
@@ -29,7 +29,7 @@ Zum Deinstallieren BlueJ schließen, die JAR entfernen und neu starten.
 - `summe()` verdeutlicht die Rückkehr aus den Methoden.
 - `anhaengen(40)` fügt einen Knoten zwischen den letzten Knoten und den Abschluss.
 - `vorneEinfuegen(5)` hängt einen neuen Knoten vor die bisherige Liste.
-- `vorneEntfernen()` setzt die erste Referenz auf den Nachfolger. Der alte Knoten verschwindet, sobald der Garbage Collector ihn tatsächlich freigegeben hat.
+- `vorneEntfernen()` setzt die erste Referenz auf den Nachfolger. Der alte Knoten wird grau, wenn er keine sichtbare Wurzel mehr hat. Mit **GC** kann man die Garbage Collection anstoßen; der Knoten verschwindet erst, wenn die JVM ihn wirklich freigibt.
 
 Das zweite Beispiel [Verleih](examples/Verleih/package.bluej) zeigt Methodenaufrufe zwischen zwei Objekten.
 
@@ -40,6 +40,7 @@ Das zweite Beispiel [Verleih](examples/Verleih/package.bluej) zeigt Methodenaufr
 - Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
 - Ein blauer Punkt fließt bei Aufrufen zum Empfänger, ein grüner bei der Rückkehr. Bei eindeutiger Zielreferenz wird das passende Attributkabel genutzt, andernfalls eine direkte gestrichelte Verbindung.
 - **Referenzänderungen:** Das alte Kabel wird gestrichelt und zieht sich zurück zum Anschluss; dann wächst das neue Kabel vom Attribut zum Zielobjekt. Auch vorübergehende Änderungen innerhalb genau einer Methode werden beobachtet und animiert.
+- **Garbage Collection:** Karten ohne sichtbaren Pfad von der Objektbank oder einem aktiven Empfänger werden grau und gestrichelt umrandet. Der **GC**-Button fordert die Garbage Collection in der Projekt-VM an. Noch erreichbare Objekte bleiben erhalten; eine Freigabe ist nicht garantiert.
 - Am Kopf lassen sich Karten verschieben; das Raster-Symbol ordnet sie automatisch entlang der Objektbeziehungen an.
 - Der Tempo-Regler kontrolliert die tatsächliche Java-Ausführung. Bei `1×` dauert eine Animationsphase 750 ms. **Originaltempo** deaktiviert die Verzögerungen, lässt das Diagramm aber weiter aktualisieren. Schließen des Fensters beendet die Verzögerung sofort.
 
@@ -67,6 +68,7 @@ BlueJ JVM                                   Projekt-JVM
 - Maximal 60 Objekte, 20 Felder und 40 deklarierte Methoden pro Objekt pro Frame. Bibliotheksobjekte und Arrays erscheinen als Typ bzw. Länge, nicht als vollständige Diagrammobjekte.
 - Die Aufrufereignisse kommen aus der echten Ausführung. Der Weg über ein Attribut wird anhand der aktuellen Objektbeziehungen abgeleitet; bei echten Aliasen oder lokalen Variablen ist das im Quellcode verwendete Attribut nicht allgemein beweisbar.
 - Direkte Attributzuweisungen sind animiert. Referenzänderungen über nicht instrumentierte Bibliotheken, Reflection oder Arrays erscheinen in regulären Momentaufnahmen, ohne eigene Zuweisungsanimation.
+- Grau bedeutet nur, dass eine Instanz im **sichtbaren** Objektgraphen keine Wurzel mehr besitzt. Lokale Variablen, statische Felder, Bibliotheken oder der BlueJ-Debugger können sie weiterhin halten. Nur eine tatsächlich gelöschte schwache Referenz lässt die Karte verschwinden.
 - Verzögert wird an Methoden- und Referenzzuweisungsgrenzen, nicht nach jeder Anweisung. Beobachtung kann das Timing zeitkritischen nebenläufigen Codes beeinflussen. Konstruktoren werden erst nach der Initialisierung des Empfängers instrumentiert.
 
 ## Build
@@ -84,6 +86,6 @@ python3 portable/build.py --jdk "$JAVA_HOME"
 python3 portable/build.py --jdk "$JAVA_HOME" --bluej-zip /pfad/BlueJ-windows-6.0.1.zip
 ```
 
-Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
+Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, gerichtete Erreichbarkeit einschließlich unerreichbarer Zyklen, manuell angeforderte Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
 
 ASM wird unter der [BSD-3-Clause-Lizenz](https://asm.ow2.io/LICENSE.txt) mitgeliefert, siehe [Lizenztext](licenses/ASM.txt).
