@@ -1,4 +1,4 @@
-# BlueObjects 1.1.2 für BlueJ 6.0.1 (Windows, x64)
+# BlueObjects 1.1.3 für BlueJ 6.0.1 (Windows, x64)
 
 1. Das ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Eine separate Java-Installation und Administratorrechte sind nicht nötig.
@@ -24,7 +24,7 @@ Der blaue Punkt folgt dem beobachteten Empfängerpfeil. Die kleine violette Raut
 
 Drücke vor dem Aufruf **Pause** oder **Leertaste**. Mit **Schritt** oder **F8** gehst du dann von Ereignis zu Ereignis. Bei `vorneEinfuegen(5)` kannst du am Konstruktor mit `this`, am Ergebnis von `new` und an der Zuweisung zu `erstes` anhalten.
 
-BlueJ markiert im Java-Editor die Zeile des gezeigten Ereignisses. Bei `einfuegenUndVergleichen(5)` zeigt die Markierung, welcher der beiden Ausdrücke den Aufruf auslöst. Du kannst im Diagramm oder im markierten Editor mit **F8** weitergehen. Mit **Legende** blendest du daneben die Zeichen und Pfeile ein.
+Ein bereits geöffneter Java-Editor markiert die Zeile des gezeigten Ereignisses. Über **Code → Aktuelle Codezeile zeigen** holst du die passende Datei einmalig nach vorne. Mit **Code → Editor automatisch nachführen** wechselt BlueJ bei Bedarf zur passenden Datei, bis du das Diagramm schließt. Bei `einfuegenUndVergleichen(5)` zeigt die Markierung, welcher der beiden Ausdrücke den Aufruf auslöst. **F8** funktioniert im Diagramm und im markierten Editor. Mit **Legende** blendest du die Zeichen und Pfeile ein.
 
 Über **Projekt öffnen** ist auch **Verleih** verfügbar. In **Projekt.txt** lässt sich ein anderer Startordner eintragen. Einstellungen und Laufzeitdaten liegen im Ordner **Einstellungen**. Das Startprotokoll steht unter `Einstellungen/start.log`.
 

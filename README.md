@@ -4,7 +4,7 @@ BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die 
 
 ## Windows Portable
 
-Die Version 1.1.2 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-1.1.2-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und die Beispielprojekte sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
+Die Version 1.1.3 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-1.1.3-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und die Beispielprojekte sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
 
 ## Installation in bestehendem BlueJ 6.0.1
 
@@ -44,7 +44,7 @@ Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
 - Gestrichelte Pfeile zeigen beobachtete Referenzen aus Parametern und lokalen Variablen. Beim Wechsel in einen verschachtelten Aufruf bleiben die Pfeile der wartenden Methode an ihrem Platz und werden dezenter. Beim Zeigen auf die Methodenreihe erscheinen die Variablennamen.
 - **Folgen** schwenkt und zoomt sanft auf die beteiligten Objekte. Mit dem Mausrad oder den Zoomschaltflächen lässt sich der Ausschnitt manuell ändern. Den Hintergrund ziehen verschiebt die Ansicht. Die Prozent-Schaltfläche passt alle Karten ins Fenster ein.
 - **Pause** oder **Leertaste** hält die Ausführung an einer beobachteten Stelle. **Schritt** oder **F8** zeigt das nächste beobachtete Ereignis und hält danach wieder an. Wurde mitten in einer Animation pausiert, zeigt der erste Klick den aktuellen Schritt zu Ende.
-- Beim Pausieren und Weitersteppen markiert der Java-Editor die Quellzeile zum gezeigten Ereignis. Ein Aufruf zeigt auf seine Aufrufstelle. Bei `einfuegenUndVergleichen(5)` kannst du so `alterKopf.summe()` und `erstes.summe()` direkt vergleichen. **F8** lässt sich während der Pause auch im markierten Editor verwenden.
+- Beim Pausieren und Weitersteppen wird die Quellzeile in bereits geöffneten Java-Editoren markiert. **Code → Aktuelle Codezeile zeigen** holt einmalig die passende Datei nach vorne. **Code → Editor automatisch nachführen** übernimmt das für alle Schritte, bis das Diagramm geschlossen wird. Bei `einfuegenUndVergleichen(5)` markiert BlueJ die Aufrufstellen von `alterKopf.summe()` und `erstes.summe()`. **F8** lässt sich während der Pause auch im markierten Editor verwenden.
 - **Legende** blendet die Pfeiltypen, Symbole und ihre Bedeutung neben dem Diagramm ein. **Escape** schließt die Legende.
 - **Referenzänderungen:** Beim Schreiben löst sich das alte Kabel vom Attribut. Der neue Pfeil zeigt sofort auf sein Ziel und wird als feste Verbindung hervorgehoben. Auch vorübergehende Änderungen innerhalb einer Methode werden beobachtet.
 - **Garbage Collection:** Karten ohne sichtbaren Pfad von der Objektbank, einem Methodenempfänger oder einer beobachteten Methodenreferenz werden grau und gestrichelt umrandet. Auch wartende Aufrufe zählen. Der **GC**-Button fordert die Garbage Collection in der Projekt-VM an.
