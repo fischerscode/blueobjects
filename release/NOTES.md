@@ -13,6 +13,6 @@ BlueObjects zeigt Java-Objekte und ihre Referenzen live in BlueJ. Ein wandernder
 
 ## Ausprobieren
 
-**BlueObjects-Beispiele-1.1.4.zip** enthält zwei eigenständige BlueJ-Projekte. ZIP entpacken und in BlueJ den Ordner **Liste** öffnen. Nach dem Übersetzen mit `new Liste()` eine Liste erzeugen und `einfuegenUndVergleichen(5)` aufrufen. Mit **Pause** und **F8** kannst du die Aufrufe über `alterKopf` und `erstes` einzeln verfolgen. Die Ausgangsliste liefert `60 → 65`.
+Öffne in BlueJ ein vorhandenes Projekt, erzeuge ein Objekt und rufe eine Methode auf. Für eine Unterrichtsvorführung liegt im Repository unter `examples/Liste` ein Beispiel für Aufrufe über ein Attribut und eine lokale Variable.
 
 Die Legende erklärt die Symbolik. Im Menü **Code** kannst du die aktuelle Quellzeile einmalig öffnen oder den Editor während der Vorführung automatisch nachführen lassen.

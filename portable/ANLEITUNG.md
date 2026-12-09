@@ -2,7 +2,7 @@
 
 1. Das Portable-ZIP vollständig in einen beschreibbaren Ordner entpacken.
 2. **BlueObjects.cmd** starten. Das Paket bringt Java mit und öffnet BlueJ beim ersten Start ohne Projekt.
-3. In BlueJ über **Projekt → Projekt öffnen** einen Projektordner auswählen. Die Beispielprojekte **Liste** und **Verleih** gibt es als separates **BlueObjects-Beispiele-<Version>.zip**.
+3. In BlueJ über **Projekt → Projekt öffnen** einen eigenen Projektordner auswählen.
 4. Das Projekt übersetzen, ein Objekt erzeugen und über **Werkzeuge → Live-Objektdiagramm** das Diagramm öffnen.
 
 Wenn BlueJ beim Start automatisch ein bestimmtes Projekt öffnen soll, lege neben `BlueObjects.cmd` eine Datei `Projekt.txt` an. Schreibe den Ordnernamen oder den vollständigen Pfad zum Projekt in die erste Zeile. Einstellungen und Laufzeitdaten liegen im Ordner **Einstellungen**. Das Startprotokoll steht unter `Einstellungen/start.log`.

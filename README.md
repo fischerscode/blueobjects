@@ -20,14 +20,14 @@ Zum Deinstallieren BlueJ schließen, die JAR aus dem Erweiterungsordner entferne
 
 ## Ausprobieren mit der Kompositum-Liste
 
-`BlueObjects-Beispiele-<Version>.zip` ist ein separater Download. Entpacke die ZIP-Datei und öffne in BlueJ das Projekt [Liste](examples/Liste/package.bluej). Nach dem Übersetzen baut `new Liste()` die Kette `10 → 20 → 30 → Abschluss` auf. `Knoten` und `Abschluss` implementieren beide `Datenelement`.
+BlueObjects funktioniert mit deinem bestehenden Projekt. Für die Unterrichtsvorführung kannst du den Repository-Quellcode herunterladen und den Ordner [`examples/Liste`](examples/Liste) in BlueJ öffnen. Nach dem Übersetzen baut `new Liste()` die Kette `10 → 20 → 30 → Abschluss` auf. `Knoten` und `Abschluss` implementieren beide `Datenelement`.
 
 - `summe()` addiert die Werte rekursiv. Mit **Werte** fließen die Zwischensummen zurück.
 - `vorneEinfuegen(5)` setzt einen Knoten vor den bisherigen Kopf. `anhaengen(40)` reicht den Wert bis zum Abschluss weiter.
 - `einfuegenUndVergleichen(5)` hält den bisherigen Kopf in `alterKopf`. Danach berechnet die Methode die Summe einmal über diesen Alias und einmal über das aktualisierte Feld `erstes`. Bei der Ausgangsliste ergibt sich `60 → 65`.
 - `vorneEntfernen()` löst den ersten Knoten aus der Liste. `leeren()` setzt die Liste auf einen Abschluss. `beispielFuellen()` baut die Ausgangsliste erneut auf.
 
-Das zweite Projekt im Beispiel-ZIP ist [Verleih](examples/Verleih/package.bluej).
+Das zweite Beispiel im Repository ist [Verleih](examples/Verleih).
 
 ### Darstellung
 
@@ -92,7 +92,7 @@ examples/test.sh
 python3 release/build.py
 ```
 
-Die Release-Dateien `blueobjects.jar` und `BlueObjects-Beispiele-<Version>.zip` liegen anschließend unter `dist/release-v<Version>/`. Die Versionsnummer steht in [VERSION](VERSION). Der Text für den GitHub-Release steht in [release/NOTES.md](release/NOTES.md).
+Die Release-Datei `blueobjects.jar` liegt anschließend unter `dist/release-v<Version>/`. Die Versionsnummer steht in [VERSION](VERSION). Der Text für den GitHub-Release steht in [release/NOTES.md](release/NOTES.md).
 
 Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, eine separate Erzeugung pro Instanz trotz Konstruktorverkettung, stabile Methodenlisten während der Initialisierung, zuschaltbare echte Parameter- und Rückgabewerte mit korrekter Referenzidentität, gerichtete Erreichbarkeit einschließlich unerreichbarer Zyklen, manuell angeforderte Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
 
@@ -100,7 +100,7 @@ ASM wird unter der [BSD-3-Clause-Lizenz](https://asm.ow2.io/LICENSE.txt) mitgeli
 
 ### Windows Portable
 
-Für Windows x64 lässt sich zusätzlich ein separates Portable-Paket bauen. Es enthält BlueJ, JDK, JavaFX und BlueObjects. Nach dem Entpacken startet **BlueObjects.cmd** BlueJ. Öffne anschließend das eigene oder separat entpackte Beispielprojekt. [Portable-Anleitung](portable/ANLEITUNG.md)
+Für Windows x64 lässt sich zusätzlich ein separates Portable-Paket bauen. Es enthält BlueJ, JDK, JavaFX und BlueObjects. Nach dem Entpacken startet **BlueObjects.cmd** BlueJ. Öffne anschließend ein eigenes Projekt. [Portable-Anleitung](portable/ANLEITUNG.md)
 
 ```bash
 python3 portable/build.py --jdk "$JAVA_HOME"
