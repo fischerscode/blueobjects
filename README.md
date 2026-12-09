@@ -2,35 +2,32 @@
 
 BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die Oberfläche folgt den lokalen Schulzeug-Designrichtlinien: ein großer, ruhiger Arbeitsbereich, wenige Bedienelemente und visuelle Zustandsanzeigen.
 
-## Windows Portable
+## Installation in BlueJ 6.0.1
 
-Die Version 1.1.3 für BlueJ 6.0.1 steht nach dem Build unter `dist/BlueObjects-Portable-1.1.3-win-x64.zip` bereit. ZIP entpacken und **BlueObjects.cmd** starten. BlueJ, JDK, JavaFX, die Erweiterung und die Beispielprojekte sind enthalten. Die Einstellungen und der Laufzeit-Datenaustausch bleiben im Paket. Siehe [Portable-Anleitung](portable/ANLEITUNG.md).
+1. **blueobjects.jar** aus dem GitHub-Release herunterladen und BlueJ schließen. Die JAR enthält die Erweiterung und ihren Agenten.
+2. Die JAR in den persönlichen Erweiterungsordner kopieren. Lege den Ordner bei Bedarf an.
 
-## Installation in bestehendem BlueJ 6.0.1
+   | System | Persönlicher Erweiterungsordner |
+   | --- | --- |
+   | Windows | `%USERPROFILE%\bluej\extensions2` |
+   | Linux | `~/.bluej/extensions2/` |
+   | macOS | `~/Library/Preferences/org.bluej/extensions2/` |
 
-1. BlueJ schließen.
-2. `build/blueobjects.jar` in den Erweiterungsordner kopieren:
-   - Windows: `%USERPROFILE%\bluej\extensions2\`
-   - Linux: `~/.bluej/extensions2/`
-   - macOS: `~/Library/Preferences/org.bluej/extensions2/`
-   - Alternativ für alle Benutzer: `lib/extensions2` der BlueJ-Installation.
-3. BlueJ öffnen. **Werkzeuge → Live-Objektdiagramm** öffnet ein unabhängiges Fenster, das nicht dauerhaft vor BlueJ liegt.
-4. Falls die Projekt-VM noch ohne Agent läuft: in BlueJ die Java-VM zurücksetzen. Dabei gehen vorhandene Objektbankobjekte verloren; das Diagramm verbindet sich automatisch neu.
+3. BlueJ starten und ein Projekt öffnen. **Werkzeuge → Live-Objektdiagramm** öffnet das Diagramm.
+4. Falls das Diagramm auf die Projekt-VM wartet, in BlueJ die **Java-VM zurücksetzen**. Dabei wird die Objektbank geleert. Anschließend wieder ein Objekt erzeugen.
 
-Die JAR enthält den Agenten und die Erweiterung. Ein eigener Ribbon-Button steht in der öffentlichen [BlueJ-Erweiterungs-API](https://www.bluej.org/extensions/writingextensions2.html) nicht zur Verfügung.
-
-Zum Deinstallieren BlueJ schließen, die JAR entfernen und neu starten.
+Zum Deinstallieren BlueJ schließen, die JAR aus dem Erweiterungsordner entfernen und BlueJ neu starten. [BlueJ-Dokumentation zur Installation von Erweiterungen](https://www.bluej.org/extensions/extensions2.html)
 
 ## Ausprobieren mit der Kompositum-Liste
 
-Die Portable-Version öffnet das Projekt [Liste](examples/Liste/package.bluej). Nach dem Übersetzen baut `new Liste()` die Kette `10 → 20 → 30 → Abschluss` auf. `Knoten` und `Abschluss` implementieren beide `Datenelement`.
+`BlueObjects-Beispiele-<Version>.zip` ist ein separater Download. Entpacke die ZIP-Datei und öffne in BlueJ das Projekt [Liste](examples/Liste/package.bluej). Nach dem Übersetzen baut `new Liste()` die Kette `10 → 20 → 30 → Abschluss` auf. `Knoten` und `Abschluss` implementieren beide `Datenelement`.
 
 - `summe()` addiert die Werte rekursiv. Mit **Werte** fließen die Zwischensummen zurück.
 - `vorneEinfuegen(5)` setzt einen Knoten vor den bisherigen Kopf. `anhaengen(40)` reicht den Wert bis zum Abschluss weiter.
 - `einfuegenUndVergleichen(5)` hält den bisherigen Kopf in `alterKopf`. Danach berechnet die Methode die Summe einmal über diesen Alias und einmal über das aktualisierte Feld `erstes`. Bei der Ausgangsliste ergibt sich `60 → 65`.
 - `vorneEntfernen()` löst den ersten Knoten aus der Liste. `leeren()` setzt die Liste auf einen Abschluss. `beispielFuellen()` baut die Ausgangsliste erneut auf.
 
-Das Projekt [Verleih](examples/Verleih/package.bluej) ist ebenfalls im Paket.
+Das zweite Projekt im Beispiel-ZIP ist [Verleih](examples/Verleih/package.bluej).
 
 ### Darstellung
 
@@ -91,11 +88,22 @@ export BLUEJ_LIB=/path/to/bluej/lib
 export ASM_DIR=/path/to/asm-jars
 ./build.sh
 ./test.sh
-python3 portable/build.py --jdk "$JAVA_HOME"
-# oder mit einem vorhandenen offiziellen BlueJ-ZIP:
-python3 portable/build.py --jdk "$JAVA_HOME" --bluej-zip /pfad/BlueJ-windows-6.0.1.zip
+examples/test.sh
+python3 release/build.py
 ```
+
+Die Release-Dateien `blueobjects.jar` und `BlueObjects-Beispiele-<Version>.zip` liegen anschließend unter `dist/release-v<Version>/`. Die Versionsnummer steht in [VERSION](VERSION). Der Text für den GitHub-Release steht in [release/NOTES.md](release/NOTES.md).
 
 Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, eine separate Erzeugung pro Instanz trotz Konstruktorverkettung, stabile Methodenlisten während der Initialisierung, zuschaltbare echte Parameter- und Rückgabewerte mit korrekter Referenzidentität, gerichtete Erreichbarkeit einschließlich unerreichbarer Zyklen, manuell angeforderte Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
 
 ASM wird unter der [BSD-3-Clause-Lizenz](https://asm.ow2.io/LICENSE.txt) mitgeliefert, siehe [Lizenztext](licenses/ASM.txt).
+
+### Windows Portable
+
+Für Windows x64 lässt sich zusätzlich ein separates Portable-Paket bauen. Es enthält BlueJ, JDK, JavaFX und BlueObjects. Nach dem Entpacken startet **BlueObjects.cmd** BlueJ. Öffne anschließend das eigene oder separat entpackte Beispielprojekt. [Portable-Anleitung](portable/ANLEITUNG.md)
+
+```bash
+python3 portable/build.py --jdk "$JAVA_HOME"
+# Alternativ mit dem zuvor heruntergeladenen offiziellen BlueJ-ZIP
+python3 portable/build.py --jdk "$JAVA_HOME" --bluej-zip /pfad/BlueJ-windows-6.0.1.zip
+```
