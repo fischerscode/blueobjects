@@ -5,8 +5,10 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Collectors;
 import javax.swing.JOptionPane;
 
@@ -31,7 +33,7 @@ public final class PortableLauncher {
         Path settings = Files.createDirectories(root.resolve("Einstellungen"));
         Path runtime = Files.createTempDirectory(settings, "Laufzeit-");
         try {
-            Path project = projectPath(root);
+            Optional<Path> project = projectPath(root);
             Path agent = lib.resolve("extensions2/blueobjects.jar");
             String classpath;
             try (var files = Files.list(lib)) {
@@ -44,10 +46,12 @@ public final class PortableLauncher {
             String home = "-Dblueobjects.home=" + path(runtime.resolve("Austausch"));
             writeArgs(debugArgs, List.of("-ea", "-javaagent:" + path(agent), home));
             String vmArgs = "\"" + "@" + path(debugArgs) + "\"";
-            writeArgs(ideArgs, List.of(home, "-Dblueobjects.agent.configured=true",
+            List<String> bluejArgs = new ArrayList<>(List.of(home, "-Dblueobjects.agent.configured=true",
                 "-Xmx768M", "-cp", classpath, "bluej.Boot",
                 "-bluej.userHome=" + path(settings), "-bluej.vm.args=" + vmArgs,
-                "-bluej.language=german", "-blackbox.uuid=optout", "-bluej.uid=private", path(project)));
+                "-bluej.language=german", "-blackbox.uuid=optout", "-bluej.uid=private"));
+            project.ifPresent(dir -> bluejArgs.add(path(dir)));
+            writeArgs(ideArgs, bluejArgs);
             Path log = settings.resolve("start.log");
             Process process = new ProcessBuilder(bluej.resolve("jdk/bin/javaw.exe").toString(), "@" + path(ideArgs))
                 .directory(root.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
@@ -63,16 +67,17 @@ public final class PortableLauncher {
         }
     }
 
-    static Path projectPath(Path root) throws IOException {
+    static Optional<Path> projectPath(Path root) throws IOException {
         Path config = root.resolve("Projekt.txt");
-        String name = Files.exists(config) ? Files.readString(config).replaceFirst("^\\uFEFF", "").strip() : "Liste";
-        if (name.isEmpty()) throw new IOException("Bitte einen Projektordner in Projekt.txt eintragen.");
+        if (Files.notExists(config)) return Optional.empty();
+        String name = Files.readString(config).replaceFirst("^\\uFEFF", "").strip();
+        if (name.isEmpty()) return Optional.empty();
         Path project = root.resolve(name).normalize();
         if (!Files.isRegularFile(project.resolve("package.bluej"))
             && !Files.isRegularFile(project.resolve("bluej.pkg"))) {
             throw new IOException("Kein BlueJ-Projekt gefunden: " + project);
         }
-        return project.toRealPath();
+        return Optional.of(project.toRealPath());
     }
 
     private static String path(Path p) { return p.toAbsolutePath().toString().replace('\\', '/'); }

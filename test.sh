@@ -6,10 +6,12 @@ test -f build/blueobjects.jar || { echo "Run ./build.sh first"; exit 1; }
 testdir="$(mktemp -d)"
 trap 'rm -rf "$testdir"' EXIT
 mkdir -p "$testdir/project" "$testdir/driver"
-"${JAVA_BIN}javac" --release 21 -cp build/blueobjects.jar -d "$testdir/driver" $(find src/test/java -name "*.java")
+"${JAVA_BIN}javac" --release 21 -cp build/blueobjects.jar -d "$testdir/driver" \
+  portable/PortableLauncher.java $(find src/test/java -name "*.java")
 "${JAVA_BIN}javac" --release 21 -g -cp "$testdir/driver" -d "$testdir/project" src/test/fixture/*.java
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.agent.VisibleReachabilityTest
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ui.MethodRowsTest
+"${JAVA_BIN}java" -cp "$testdir/driver" blueobjects.portable.LauncherConfigTest "$testdir/portable"
 if [[ -n ${BLUEJ_LIB:-} ]]; then
   diagram_cp="$testdir/driver:build/blueobjects.jar:$BLUEJ_LIB/*"
   "${JAVA_BIN}javac" --release 21 -cp "$diagram_cp" -d "$testdir/driver" src/test/diagram/blueobjects/ui/RouteSpacingTest.java

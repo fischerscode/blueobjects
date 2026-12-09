@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 HERE = ROOT / "portable"
 BLUEJ_URL = "https://github.com/k-pet-group/BlueJ-Greenfoot/releases/download/BLUEJ-RELEASE-6.0.1/BlueJ-windows-6.0.1.zip"
 BLUEJ_SHA = "c2efbb012ff1f5f56caf500d8ee1b00552ddce35bf263fab11e35cc0a4fbb971"
-NAME = "BlueObjects-Portable-1.1.3-win-x64"
+VERSION = (ROOT / "VERSION").read_text(encoding="ascii").strip()
+NAME = f"BlueObjects-Portable-{VERSION}-win-x64"
 
 
 def build(options):
@@ -23,6 +24,10 @@ def build(options):
     extension = ROOT / "build/blueobjects.jar"
     if not extension.is_file():
         raise FileNotFoundError("Build the extension first with ./build.sh")
+    with ZipFile(extension) as jar:
+        manifest = jar.read("META-INF/MANIFEST.MF").decode("utf-8").splitlines()
+    if f"Implementation-Version: {VERSION}" not in manifest:
+        raise ValueError("The extension version is out of date. Rerun ./build.sh.")
     output = dist / (NAME + ".zip")
     java_bin = Path(options.jdk) / "bin" if options.jdk else None
 
@@ -41,10 +46,11 @@ def build(options):
         package.mkdir()
         with ZipFile(archive_path) as archive:
             archive.extractall(package)
-        # The supplied starter sets isolation and agent arguments. Avoid a second
-        # launcher at the archive root that would bypass these options.
+        # Always start BlueJ through the launcher that sets isolation and agent arguments.
         (package / "bluej.exe").unlink(missing_ok=True)
-        lib = package / "bluej" / "lib"
+        bluej = package / "bluej"
+        (bluej / "BlueJ.exe").unlink(missing_ok=True)
+        lib = bluej / "lib"
         extensions = lib / "extensions2"
         extensions.mkdir(exist_ok=True)
         shutil.copyfile(extension, extensions / "blueobjects.jar")
@@ -58,12 +64,8 @@ def build(options):
         subprocess.run([jar, "--create", "--file", str(package / "launcher.jar"), "--main-class",
                         "blueobjects.portable.PortableLauncher", "-C", str(classes), "."], check=True)
 
-        for example in ("Liste", "Verleih"):
-            shutil.copytree(ROOT / "examples" / example, package / example,
-                            ignore=shutil.ignore_patterns("*.class", "*.ctxt", "__SHELL*"))
         starter = (HERE / "BlueObjects.cmd").read_text(encoding="ascii")
         (package / "BlueObjects.cmd").write_bytes(starter.replace("\n", "\r\n").encode("ascii"))
-        (package / "Projekt.txt").write_text("Liste\n", encoding="utf-8")
         shutil.copyfile(HERE / "ANLEITUNG.md", package / "ANLEITUNG.md")
         staged = work / output.name
         with ZipFile(staged, "w", ZIP_DEFLATED, compresslevel=1) as archive:
