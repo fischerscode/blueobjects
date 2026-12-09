@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 : "${BLUEJ_LIB:?Set BLUEJ_LIB to the lib directory of BlueJ 6 (contains bluej.jar and JavaFX jars)}"
 : "${ASM_DIR:?Set ASM_DIR to a directory containing ASM 9.9 core, commons, tree and analysis jars}"
 JAVA_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}"
+version=$(< VERSION)
 mkdir -p build/classes build/bundle
 rm -rf build/classes build/bundle
 mkdir -p build/classes build/bundle
@@ -16,8 +17,9 @@ done
 rm -f build/bundle/module-info.class build/bundle/META-INF/MANIFEST.MF
 find build/bundle/META-INF -name module-info.class -delete
 cp licenses/ASM.txt build/bundle/META-INF/LICENSE-ASM.txt
-cat > build/manifest.mf <<'MANIFEST'
+cat > build/manifest.mf <<MANIFEST
 Manifest-Version: 1.0
+Implementation-Version: $version
 Main-Class: blueobjects.ui.BlueObjectsExtension
 Premain-Class: blueobjects.agent.Agent
 
