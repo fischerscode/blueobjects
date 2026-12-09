@@ -1,5 +1,3 @@
-# BlueObjects 1.1.4
-
 BlueObjects zeigt Java-Objekte und ihre Referenzen live in BlueJ. Ein wandernder Punkt zeigt, über welche Referenz ein Methodenaufruf läuft. Für Unterrichtsdemonstrationen kannst du die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
 
 ## Installation

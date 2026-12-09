@@ -1,0 +1,104 @@
+name: Build and release
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      version: ${{ steps.version.outputs.value }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Check release version
+        id: version
+        run: |
+          version=$(<VERSION)
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::VERSION must contain a version like 1.1.4"
+            exit 1
+          fi
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::The tag must match v$version"
+            exit 1
+          fi
+          printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Fetch build dependencies
+        run: |
+          deps="$RUNNER_TEMP/blueobjects-deps"
+          bash .github/ci/fetch-dependencies.sh "$deps"
+          printf 'BLUEJ_LIB=%s\nASM_DIR=%s\n' "$deps/bluej" "$deps/asm" >> "$GITHUB_ENV"
+      - name: Build and run tests
+        run: |
+          ./build.sh
+          ./test.sh
+          ./examples/test.sh
+      - name: Stage extension
+        run: python3 release/build.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: blueobjects-extension
+          path: dist/release-v${{ steps.version.outputs.value }}/blueobjects.jar
+          if-no-files-found: error
+
+  release:
+    name: Prepare GitHub release draft
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency: release-${{ github.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: blueobjects-extension
+          path: release-assets
+      - name: Create or refresh the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          tag="v$VERSION"
+          asset=release-assets/blueobjects.jar
+          state=$(gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq 'if .isDraft then (if any(.assets[]; .name == "blueobjects.jar") then "ready" else "draft" end) else "published" end' \
+            2>/dev/null) || state=missing
+          case "$state" in
+            draft)
+              gh release upload "$tag" "$asset" --repo "$GITHUB_REPOSITORY"
+              ;;
+            ready)
+              echo "Draft $tag already contains blueobjects.jar."
+              ;;
+            published)
+              echo "Release $tag is already published."
+              ;;
+            missing)
+              gh release create "$tag" "$asset" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+                --title "BlueObjects $VERSION" --notes-file release/NOTES.md
+              ;;
+          esac

@@ -18,6 +18,8 @@ BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die 
 
 Zum Deinstallieren BlueJ schließen, die JAR aus dem Erweiterungsordner entfernen und BlueJ neu starten. [BlueJ-Dokumentation zur Installation von Erweiterungen](https://www.bluej.org/extensions/extensions2.html)
 
+Für einen USB-Stick kannst du das offizielle Windows-Standalone-ZIP von BlueJ 6.0.1 entpacken und `blueobjects.jar` dort in `bluej/lib/extensions2/` kopieren. [Offizielle BlueJ-Downloads](https://www.bluej.org/versions.html)
+
 ## Ausprobieren mit der Kompositum-Liste
 
 BlueObjects funktioniert mit deinem bestehenden Projekt. Für die Unterrichtsvorführung kannst du den Repository-Quellcode herunterladen und den Ordner [`examples/Liste`](examples/Liste) in BlueJ öffnen. Nach dem Übersetzen baut `new Liste()` die Kette `10 → 20 → 30 → Abschluss` auf. `Knoten` und `Abschluss` implementieren beide `Datenelement`.
@@ -97,6 +99,20 @@ Die Release-Datei `blueobjects.jar` liegt anschließend unter `dist/release-v<Ve
 Der Integrationstest startet eine JVM mit separatem Projekt-Klassenlader, `-javaagent` und `-Xverify:all`. Er prüft Identität, Objektnamen der Objektbank, automatische Namen, Methodenliste, String-Werte, Aufruf und Rückkehr, Ausnahmebehandlung, Attributänderungen, temporäre Referenzänderungen, eine separate Erzeugung pro Instanz trotz Konstruktorverkettung, stabile Methodenlisten während der Initialisierung, zuschaltbare echte Parameter- und Rückgabewerte mit korrekter Referenzidentität, gerichtete Erreichbarkeit einschließlich unerreichbarer Zyklen, manuell angeforderte Garbage Collection, ursprüngliches Tempo und Freigabe des Threads beim Schließen.
 
 ASM wird unter der [BSD-3-Clause-Lizenz](https://asm.ow2.io/LICENSE.txt) mitgeliefert, siehe [Lizenztext](licenses/ASM.txt).
+
+### GitHub-Release
+
+Der [Workflow](.github/workflows/build.yml) baut und testet die JAR bei Pull Requests und Pushes auf `main`. Ein gepushter Versions-Tag führt dieselben Tests aus und erstellt bei Erfolg einen Release-Entwurf mit der JAR.
+
+1. Die Version in `VERSION` und den Text in `release/NOTES.md` aktualisieren.
+2. Den vorgesehenen Commit auf GitHub bereitstellen und den passenden Tag pushen.
+
+   ```bash
+   git tag -a v1.1.4 -m "BlueObjects 1.1.4"
+   git push origin v1.1.4
+   ```
+
+3. Den Entwurf und seine JAR unter **Releases** prüfen und veröffentlichen.
 
 ### Windows Portable
 
