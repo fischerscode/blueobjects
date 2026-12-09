@@ -1,6 +1,15 @@
 # BlueObjects
 
-BlueObjects visualisiert Java-Objekte und ihre Kommunikation live in BlueJ. Die Oberfläche folgt den lokalen Schulzeug-Designrichtlinien: ein großer, ruhiger Arbeitsbereich, wenige Bedienelemente und visuelle Zustandsanzeigen.
+BlueObjects zeigt Java-Objekte und ihre Referenzen live in BlueJ. Ein wandernder Punkt zeigt den Weg eines Methodenaufrufs. Du kannst die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
+
+![BlueObjects zeigt eine verkettete Liste. Der blaue Aufrufpunkt wandert über das Attribut nachfolger von einem Knoten zum nächsten.](docs/media/objektdiagramm.png)
+
+<details>
+<summary>Animation von summe() ansehen</summary>
+
+![Der blaue Punkt wandert durch die Liste bis zum Abschluss. Die grünen Rückgaben laufen mit den Werten 0, 30, 50 und 60 zurück.](docs/media/methodenfluss.gif)
+
+</details>
 
 ## Installation in BlueJ 6.0.1
 
