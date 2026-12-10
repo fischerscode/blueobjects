@@ -109,5 +109,7 @@ final class RouteSpacing {
         }
 
         Curve best() { return best; }
+
+        boolean needsMoreSpace() { return best == null || cost(best) > GAP; }
     }
 }

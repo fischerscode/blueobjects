@@ -32,7 +32,39 @@ public final class RouteSpacingTest {
         Curve tether = ConnectionRoute.toCard(new Point2D(0,0),target,List.of(target),spacing);
         check(tether != null && tether.d().getY()!=0 && spacing.cost(tether) < parallel,
             "a temporary reference should seek space away from a reserved route");
+        checkPortBends(220,-220);
+        checkPortBends(-220,220);
         System.out.println("PASS: route spacing, crossings, obstacle avoidance and floating references");
+    }
+
+    private static void checkPortBends(double startX, double endX) {
+        List<Rectangle2D> obstacles = List.of(new Rectangle2D(-155,-1_000,310,1_100));
+        RouteSpacing spacing = new RouteSpacing();
+        var firstChoice = spacing.new Choice();
+        ConnectionRoute.offerHorizontalLanes(firstChoice,line(startX,12,endX,14),0,obstacles);
+        Curve first = firstChoice.best();
+        check(first != null, "the first wire needs a route below the obstacle");
+        spacing.reserve(first);
+
+        var secondChoice = spacing.new Choice();
+        Curve secondDirect = line(startX,40,endX,42);
+        ConnectionRoute.offerHorizontalLanes(secondChoice,secondDirect,0,obstacles);
+        Curve second = secondChoice.best();
+        check(second != null && ConnectionRoute.clears(second,obstacles), "the second route must also clear the obstacle");
+        check(second.a().equals(secondDirect.a()) && second.d().equals(secondDirect.d()),
+            "moving a bend must keep the original ports");
+        for (boolean right : new boolean[]{true,false}) {
+            double gap = Math.abs(bendX(first,72,right)-bendX(second,72,right));
+            check(gap >= 16, "neighboring bends need separate tracks beside the cards, got " + gap);
+        }
+    }
+
+    private static double bendX(Curve route, double y, boolean right) {
+        return route.segments().stream()
+            .filter(segment -> segment.a().getX() == segment.d().getX() && (segment.a().getX() > 0) == right)
+            .filter(segment -> Math.min(segment.a().getY(),segment.d().getY()) < y
+                && Math.max(segment.a().getY(),segment.d().getY()) > y)
+            .findFirst().orElseThrow().a().getX();
     }
 
     private static Curve line(double x1, double y1, double x2, double y2) {

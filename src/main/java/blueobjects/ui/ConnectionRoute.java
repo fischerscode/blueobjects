@@ -4,10 +4,14 @@ import javafx.geometry.Point2D;
 import javafx.geometry.Rectangle2D;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 
 /** A single route shared by the visible wire and anything animated along it. */
 final class ConnectionRoute {
+    private static final double PORT_LEAD = 22;
+    private static final double[] PORT_LEADS = {PORT_LEAD,42,8,62};
+
     record Segment(Point2D a, Point2D b, Point2D c, Point2D d) {
         Point2D at(double t) {
             double s = 1-t;
@@ -146,19 +150,33 @@ final class ConnectionRoute {
     static void offerHorizontalLanes(RouteSpacing.Choice choice, Curve direct, double preference,
                                      List<Rectangle2D> cards) {
         Point2D start = direct.a(), end = direct.d();
-        double direction = Math.signum(end.getX()-start.getX());
+        double span = end.getX()-start.getX();
+        double direction = Math.signum(span);
         choice.offer(direct,preference,cards);
-        if (Math.abs(end.getX()-start.getX()) < 50) return;
-        Point2D exit = start.add(direction*22,0), entrance = end.add(-direction*22,0);
+        if (Math.abs(span) < 50) return;
         double center = (start.getY()+end.getY())/2;
+        var lanes = new LinkedHashSet<Double>();
         for (double offset : new double[]{0,-22,22,-44,44})
-            offerLane(choice,start,end,exit,entrance,center+offset,preference,cards);
-        double left = Math.min(exit.getX(),entrance.getX()), right = Math.max(exit.getX(),entrance.getX());
+            lanes.add(center+offset);
+        double left = Math.min(start.getX(),end.getX()), right = Math.max(start.getX(),end.getX());
         for (Rectangle2D card : cards) {
             if (card.getMaxX() <= left || card.getMinX() >= right) continue;
             for (double margin : new double[]{14,32,50}) {
-                offerLane(choice,start,end,exit,entrance,card.getMinY()-margin,preference,cards);
-                offerLane(choice,start,end,exit,entrance,card.getMaxY()+margin,preference,cards);
+                lanes.add(card.getMinY()-margin);
+                lanes.add(card.getMaxY()+margin);
+            }
+        }
+        // Vary both vertical legs so wires on separate horizontal lanes can also
+        // pass each other beside their ports.
+        for (double sourceLead : PORT_LEADS) {
+            Point2D exit = start.add(direction*sourceLead,0);
+            for (double targetLead : PORT_LEADS) {
+                if (sourceLead+targetLead >= Math.abs(span)) continue;
+                Point2D entrance = end.add(-direction*targetLead,0);
+                for (double y : lanes)
+                    offerLane(choice,start,end,exit,entrance,y,preference,cards);
+                if (sourceLead == PORT_LEAD && targetLead == PORT_LEAD && !choice.needsMoreSpace())
+                    return;
             }
         }
     }
