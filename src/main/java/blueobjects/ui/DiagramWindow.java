@@ -13,6 +13,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.*;
@@ -303,18 +304,38 @@ final class DiagramWindow implements TraceClient.Listener {
         tooltip.setShowDelay(Duration.millis(400));
         control.setTooltip(tooltip);
         control.setAccessibleText(title);
-        // Native JavaFX tooltips handle hover; keyboard focus gets the same hint.
-        PauseTransition delay = new PauseTransition(Duration.millis(400));
+
+        // A popup shown explicitly for keyboard focus needs its own dismiss timer.
+        Tooltip focusHint = new Tooltip();
+        focusHint.textProperty().bind(tooltip.textProperty());
+        PauseTransition delay = new PauseTransition();
+        delay.durationProperty().bind(tooltip.showDelayProperty());
+        PauseTransition dismissAfter = new PauseTransition();
+        dismissAfter.durationProperty().bind(tooltip.showDurationProperty());
+        dismissAfter.setOnFinished(e -> focusHint.hide());
+        Runnable dismiss = () -> {
+            delay.stop();
+            dismissAfter.stop();
+            focusHint.hide();
+        };
         delay.setOnFinished(e -> {
-            if (!control.isFocused() || control.getScene() == null) return;
+            Scene scene = control.getScene();
+            if (!control.isFocused() || control.isHover() || scene == null
+                    || scene.getWindow() == null || !scene.getWindow().isShowing()) return;
             Bounds screen = control.localToScreen(control.getBoundsInLocal());
-            if (screen != null && control.getScene().getWindow().isShowing())
-                tooltip.show(control, screen.getMinX(), screen.getMaxY()+5);
+            if (screen == null) return;
+            focusHint.show(control,screen.getMinX(),screen.getMaxY()+5);
+            dismissAfter.playFromStart();
         });
         control.focusedProperty().addListener((obs, before, focused) -> {
-            if (focused) delay.playFromStart();
-            else { delay.stop(); tooltip.hide(); }
+            if (focused && !control.isHover()) delay.playFromStart();
+            else dismiss.run();
         });
+        control.hoverProperty().addListener((obs, before, hovered) -> {
+            if (hovered) dismiss.run();
+        });
+        control.addEventFilter(MouseEvent.MOUSE_PRESSED,e -> dismiss.run());
+        control.addEventFilter(KeyEvent.KEY_PRESSED,e -> dismiss.run());
     }
 
     private void connection(boolean connected, String description) {
