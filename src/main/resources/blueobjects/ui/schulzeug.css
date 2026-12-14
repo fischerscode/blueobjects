@@ -81,3 +81,53 @@
     -fx-font-size: 13px;
     -fx-text-fill: #515154;
 }
+.sequence-diagram {
+    -fx-background-color: white;
+}
+.sequence-header {
+    -fx-background-color: #FAFAFA;
+    -fx-border-color: transparent transparent #D9D9DF transparent;
+}
+.sequence-participant {
+    -fx-background-color: #FAFAFA;
+    -fx-border-color: #85858B;
+    -fx-border-radius: 6;
+    -fx-background-radius: 6;
+    -fx-padding: 3 8;
+}
+.sequence-name {
+    -fx-font-weight: 600;
+    -fx-text-fill: #1D1D1F;
+}
+.sequence-type, .sequence-empty {
+    -fx-text-fill: #6E6E73;
+}
+.sequence-type {
+    -fx-font-size: 13px;
+}
+.sequence-message {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6;
+    -fx-border-radius: 6;
+    -fx-padding: 3 5;
+    -fx-font-weight: 500;
+    -fx-text-overrun: ellipsis;
+    -fx-cursor: hand;
+}
+.sequence-message:hover {
+    -fx-background-color: #EDF5FF;
+}
+.sequence-message:focused {
+    -fx-border-color: #007AFF;
+    -fx-border-width: 2;
+}
+.sequence-gap {
+    -fx-background-color: white;
+    -fx-padding: 4 8;
+    -fx-text-fill: #6E6E73;
+}
+.sequence-notice {
+    -fx-background-color: #FFF4D8;
+    -fx-padding: 6 12;
+    -fx-text-fill: #805500;
+}

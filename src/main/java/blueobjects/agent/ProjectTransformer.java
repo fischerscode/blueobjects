@@ -19,6 +19,7 @@ final class ProjectTransformer implements ClassFileTransformer {
     private static final Method ENTER = new Method("enter", "(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;ILjava/lang/String;I)V");
     private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;I)V");
     private static final Method EXIT = new Method("exit", "(I)V");
+    private static final Method EXIT_THROWN = new Method("exitThrown", "(Ljava/lang/Throwable;)V");
     private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;ZI)V");
     private static final Method NEW_RESULT = new Method("newResult", "(Ljava/lang/Object;)V");
     private static final Method DISCARD_RESULT = new Method("discardResult", "(Ljava/lang/Object;)V");
@@ -266,8 +267,8 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 mark(handler);
                                 visitFrame(F_NEW, 0, new Object[0], 1,
                                     new Object[]{"java/lang/Throwable"});
-                                push(0);
-                                invokeStatic(TRACE, EXIT);
+                                dup();
+                                invokeStatic(TRACE, EXIT_THROWN);
                                 mv.visitInsn(ATHROW);
                             }
                             super.visitMaxs(maxStack, maxLocals);

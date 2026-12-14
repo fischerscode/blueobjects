@@ -19,7 +19,7 @@ public final class BlueObjectsExtension extends Extension {
     @Override public String getVersion() {
         return getClass().getPackage().getImplementationVersion();
     }
-    @Override public String getDescription() { return "Live-Objektdiagramm mit animierten Methodenaufrufen"; }
+    @Override public String getDescription() { return "Live-Objekt- und Sequenzdiagramm für Java-Ausführungen"; }
 
     @Override public void startup(BlueJ bluej) {
         // The public API has no VM-argument hook. BlueJ 6.0 exposes the mutable
@@ -37,7 +37,7 @@ public final class BlueObjectsExtension extends Extension {
         }
         bluej.setMenuGenerator(new MenuGenerator() {
             @Override public MenuItem getToolsMenuItem(BPackage pkg) {
-                MenuItem menu = new MenuItem("Live-Objektdiagramm");
+                MenuItem menu = new MenuItem("Live-Diagramme");
                 menu.setOnAction(event -> open(pkg));
                 return menu;
             }

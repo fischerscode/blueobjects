@@ -1,0 +1,548 @@
+package blueobjects.ui;
+
+import blueobjects.protocol.MethodNames;
+import blueobjects.protocol.Wire.Frame;
+import blueobjects.protocol.Wire.SourcePosition;
+import blueobjects.ui.SequenceHistory.*;
+import javafx.application.Platform;
+import javafx.beans.property.ReadOnlyBooleanProperty;
+import javafx.beans.property.ReadOnlyBooleanWrapper;
+import javafx.beans.property.ReadOnlyObjectProperty;
+import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.geometry.Insets;
+import javafx.geometry.Pos;
+import javafx.scene.Group;
+import javafx.scene.canvas.Canvas;
+import javafx.scene.control.Button;
+import javafx.scene.control.Label;
+import javafx.scene.control.ScrollBar;
+import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Tooltip;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.MouseEvent;
+import javafx.scene.input.ScrollEvent;
+import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.Pane;
+import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
+import javafx.scene.shape.Line;
+import javafx.scene.shape.Polygon;
+import javafx.scene.shape.Polyline;
+import javafx.scene.shape.Rectangle;
+import javafx.util.Duration;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+final class SequenceDiagram extends BorderPane {
+    private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62;
+    private static final Color SURFACE = Color.WHITE, LINE = Color.web("#85858B"),
+        CALL = Color.web("#0066D6"), RETURN = Color.web("#237344"), CREATE = Color.web("#6444A1"),
+        THROW = Color.web("#B8261D"), SELECTED = Color.web("#DCEEFF");
+    private final SequenceHistory history = new SequenceHistory();
+    private final Group marks = new Group();
+    private final Group headers = new Group();
+    private final Pane header = new Pane(headers);
+    private final Pane chart = new Pane(marks);
+    private final ScrollPane scroll = new ScrollPane(chart);
+    private final Label empty = new Label();
+    private final Label notice = new Label("Originaltempo · Aufzeichnung pausiert");
+    private final Map<Long, Button> buttons = new HashMap<>();
+    private final Map<Long, Rectangle> bands = new HashMap<>();
+    private final Map<Lane, Double> columns = new HashMap<>();
+    private final Map<Lane, Double> births = new HashMap<>();
+    private final Map<Lane, VBox> pinned = new HashMap<>();
+    private List<Message> rendered = List.of();
+    private Message reviewed;
+    private final ReadOnlyBooleanWrapper noMessages = new ReadOnlyBooleanWrapper(true);
+    private final ReadOnlyObjectWrapper<SourcePosition> reviewedSource = new ReadOnlyObjectWrapper<>();
+    private boolean shown, connected, originalTempo, followQueued, values = true, following = true;
+    private Runnable onReview = () -> {};
+
+    SequenceDiagram() {
+        getStyleClass().add("sequence-diagram");
+        scroll.setAccessibleText("Sequenzdiagramm");
+        scroll.setPannable(true);
+        marks.setManaged(false);
+        marks.setMouseTransparent(true);
+        header.getStyleClass().add("sequence-header");
+        header.setMinHeight(HEADER);
+        header.setMinWidth(0);
+        header.setPrefWidth(0);
+        header.setPrefHeight(HEADER);
+        header.setMaxHeight(HEADER);
+        Rectangle clip = new Rectangle();
+        clip.widthProperty().bind(header.widthProperty());
+        clip.heightProperty().bind(header.heightProperty());
+        header.setClip(clip);
+
+        empty.getStyleClass().add("sequence-empty");
+        empty.setWrapText(true);
+        empty.setPadding(new Insets(16));
+        empty.setAlignment(Pos.CENTER);
+        notice.getStyleClass().add("sequence-notice");
+        notice.setWrapText(true);
+        StackPane workspace = new StackPane(scroll, empty);
+        workspace.setMinSize(0, 0);
+        setCenter(workspace);
+
+        scroll.hvalueProperty().addListener((obs, previous, current) -> syncHeader());
+        scroll.vvalueProperty().addListener((obs, previous, current) -> syncHeader());
+        scroll.viewportBoundsProperty().addListener((obs, previous, current) -> {
+            syncHeader();
+            queueFollow();
+        });
+        scroll.addEventFilter(ScrollEvent.SCROLL, event -> stopFollowing());
+        scroll.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+            for (var node = event.getPickResult().getIntersectedNode(); node != null; node = node.getParent()) {
+                if (node instanceof ScrollBar) stopFollowing();
+                if (node instanceof Button || node == scroll) break;
+            }
+        });
+        chart.addEventFilter(MouseEvent.DRAG_DETECTED, event -> stopFollowing());
+        scroll.setOnKeyPressed(event -> {
+            switch (event.getCode()) {
+                case UP, DOWN, LEFT, RIGHT, PAGE_UP, PAGE_DOWN, HOME, END -> stopFollowing();
+                default -> {}
+            }
+        });
+        updateStatus();
+    }
+
+    void onReview(Runnable action) { onReview = action; }
+    ReadOnlyObjectProperty<SourcePosition> reviewedSourceProperty() { return reviewedSource.getReadOnlyProperty(); }
+    ReadOnlyBooleanProperty emptyProperty() { return noMessages.getReadOnlyProperty(); }
+
+    void setShown(boolean value) {
+        shown = value;
+        if (shown) {
+            render();
+            queueFollow();
+        }
+    }
+
+    void setFollowing(boolean value) {
+        following = value;
+        if (value) {
+            select(null);
+            queueFollow();
+        } else updateBands();
+    }
+
+    private void queueFollow() {
+        if (!shown || !following || followQueued) return;
+        followQueued = true;
+        Platform.runLater(() -> {
+            followQueued = false;
+            if (shown && following) followLast();
+        });
+    }
+
+    void setValues(boolean value) {
+        values = value;
+        if (shown) render();
+    }
+
+    void setOriginalTempo(boolean value) {
+        if (!value && originalTempo) history.interrupt();
+        originalTempo = value;
+        updateStatus();
+    }
+
+    void reset(boolean connected) {
+        this.connected = connected;
+        clear();
+    }
+
+    void clear() {
+        history.clear();
+        noMessages.set(true);
+        select(null);
+        if (shown) render();
+    }
+
+    void accept(Frame frame) {
+        if (history.accept(frame)) {
+            noMessages.set(history.isEmpty());
+            if (shown) render();
+        }
+    }
+
+    private void updateStatus() {
+        boolean hasMessages = !history.isEmpty();
+        setTop(hasMessages ? header : null);
+        setBottom(connected && originalTempo && hasMessages ? notice : null);
+        scroll.setVisible(hasMessages);
+        empty.setVisible(!hasMessages);
+        empty.setText(!connected ? "Warte auf die Projekt-VM"
+            : originalTempo ? "Wähle ein langsameres Tempo oder pausiere die Ausführung."
+            : "Rufe in BlueJ eine Methode auf oder erzeuge ein Objekt.");
+    }
+
+    private void render() {
+        double oldY = verticalOffset();
+        double oldX = horizontalOffset();
+        List<Message> previous = rendered;
+        rendered = history.messages();
+        updateStatus();
+        if (reviewed != null && !rendered.contains(reviewed)) select(null);
+
+        List<Participant> participants = history.participants();
+        Layout layout = SequenceHistory.layout(rendered);
+        Map<Lane, Integer> lastSlots = new HashMap<>();
+        for (Activation activation : layout.activations())
+            lastSlots.merge(activation.lane(), activation.slot(), Math::max);
+        columns.clear();
+        births.clear();
+        pinned.clear();
+        headers.getChildren().clear();
+        marks.getChildren().clear();
+        bands.clear();
+
+        Map<Lane, Participant> people = new HashMap<>();
+        double nextColumn = LEFT;
+        for (Participant participant : participants) {
+            people.put(participant.lane(), participant);
+            columns.put(participant.lane(), nextColumn);
+            nextColumn += COLUMN + Math.max(0, lastSlots.getOrDefault(participant.lane(), 0) - 2) * 7;
+        }
+        double width = participants.isEmpty() ? 0 : nextColumn - COLUMN + 174;
+        double height = rendered.isEmpty() ? 0 : rowY(rendered.size() - 1) + 48;
+        chart.setPrefSize(width, height);
+        chart.setMinSize(width, height);
+        Set<Lane> appeared = new HashSet<>();
+        for (int i = 0; i < rendered.size(); i++) {
+            Message message = rendered.get(i);
+            if (message.type() == Type.GAP) continue;
+            appeared.add(message.from());
+            if (appeared.add(message.to()) && message.type() == Type.CREATE) births.put(message.to(), rowY(i));
+            Rectangle band = new Rectangle(8, rowY(i) - 36, width - 16, ROW - 2);
+            band.setArcWidth(10);
+            band.setArcHeight(10);
+            marks.getChildren().add(band);
+            bands.put(message.sequence(), band);
+        }
+        if (history.isTrimmed()) {
+            Label earlier = new Label("Ältere Nachrichten ausgeblendet");
+            earlier.getStyleClass().add("legend-detail");
+            earlier.relocate(20, 6);
+            marks.getChildren().add(earlier);
+        }
+        for (Participant participant : participants) {
+            Lane lane = participant.lane();
+            double x = columns.get(lane);
+            Double birth = births.get(lane);
+            marks.getChildren().add(line(x, birth == null ? 0 : birth + 21, x, height - 14, LINE, true));
+            VBox pinnedHead = participantHead(participant);
+            pinnedHead.relocate(x - 75, 8);
+            pinned.put(lane, pinnedHead);
+            headers.getChildren().add(pinnedHead);
+        }
+
+        List<Activation> layers = layout.activations().stream()
+            .sorted(Comparator.comparingInt(Activation::slot)).toList();
+        for (Activation activation : layers) {
+            double x = offset(activation.lane(), activation.slot());
+            Message call = rendered.get(activation.row());
+            double start = rowY(activation.row()) + (call.from().equals(call.to()) ? 13 : 0);
+            double end = activation.endRow() < 0 ? height - 20 : rowY(activation.endRow());
+            Rectangle bar = new Rectangle(x - 5, start, 10, Math.max(12, end - start));
+            bar.setFill(SELECTED);
+            bar.setStroke(CALL);
+            if (activation.endRow() < 0) bar.getStrokeDashArray().setAll(4.0, 3.0);
+            marks.getChildren().add(bar);
+        }
+
+        Set<Long> retained = new HashSet<>();
+        for (int i = 0; i < rendered.size(); i++) {
+            Message message = rendered.get(i);
+            double y = rowY(i);
+            if (message.type() == Type.GAP) {
+                addGap(message.label(values), y, width);
+                continue;
+            }
+            retained.add(message.sequence());
+            Placement placement = layout.placements().get(i);
+            double from = offset(message.from(), placement.fromSlot());
+            double to = offset(message.to(), placement.toSlot());
+            boolean self = message.from().equals(message.to());
+            boolean birth = message.type() == Type.CREATE && Double.valueOf(y).equals(births.get(message.to()));
+            Color color = messageColor(message.type());
+            drawArrow(from, to, y, self, birth, placement, message.type(), color);
+
+            double labelEnd = birth ? to + (to > from ? -75 : 75) : to;
+            double labelX = self ? Math.max(from, to) + 5 : Math.min(from, labelEnd) + 6;
+            double labelWidth = self ? Math.min(155, width - labelX - 6) : Math.abs(labelEnd - from) - 12;
+            if (labelWidth > 360) {
+                if (labelEnd > from) labelX += labelWidth - 360;
+                labelWidth = 360;
+            }
+            Button button = buttons.computeIfAbsent(message.sequence(), key -> messageButton(message));
+            button.setText((message.type() == Type.THROW ? "! " : "") + message.label(values));
+            String description = describe(message, people);
+            button.setAccessibleText(description);
+            button.getTooltip().setText(description);
+            button.setTextFill(color);
+            button.resizeRelocate(labelX, y - 33, labelWidth, 30);
+            if (birth) {
+                VBox head = participantHead(people.get(message.to()));
+                head.relocate(columns.get(message.to()) - 75, y - 22);
+                marks.getChildren().add(head);
+            }
+        }
+        buttons.entrySet().removeIf(entry -> {
+            if (retained.contains(entry.getKey())) return false;
+            chart.getChildren().remove(entry.getValue());
+            return true;
+        });
+        updateBands();
+        scroll.layout();
+        if (following) followLast();
+        else {
+            if (!previous.isEmpty() && !rendered.isEmpty()) {
+                // Preserve the first visible message if old rows have been trimmed.
+                int oldIndex = Math.min(previous.size() - 1, (int) (oldY / ROW));
+                int newIndex = rendered.indexOf(previous.get(oldIndex));
+                if (newIndex >= 0) oldY += (newIndex - oldIndex) * ROW;
+            }
+            setOffsets(oldX, oldY);
+        }
+    }
+
+    private static double rowY(int row) { return TOP + 36 + ROW * row; }
+
+    private double offset(Lane lane, int slot) {
+        return columns.get(lane) + (slot < 0 ? 0 : slot * 7);
+    }
+
+    private void drawArrow(double from, double to, double y, boolean self, boolean birth,
+                           Placement placement, Type type, Color color) {
+        boolean dashed = type != Type.CALL;
+        boolean right = to > from;
+        double direction = right ? 1 : -1;
+        double start = from + (placement.fromSlot() < 0 ? 0 : 5 * direction);
+        double end = to - (birth ? 75 : placement.toSlot() < 0 ? 0 : 5) * direction;
+        if (self) {
+            double elbow = Math.max(from, to) + 49;
+            Polyline loop = new Polyline(from + 5, y, elbow, y, elbow, y + 13, to + 5, y + 13);
+            loop.setStroke(color);
+            loop.setStrokeWidth(1.7);
+            if (dashed) loop.getStrokeDashArray().setAll(5.0, 4.0);
+            marks.getChildren().add(loop);
+            end = to + 5;
+            y += 13;
+            direction = -1;
+        } else {
+            Line shaft = line(start, y, end, y, color, dashed);
+            shaft.setStrokeWidth(1.7);
+            marks.getChildren().add(shaft);
+        }
+        double back = end - 8 * direction;
+        if (dashed) {
+            Polyline tip = new Polyline(back, y - 4, end, y, back, y + 4);
+            tip.setStroke(color);
+            tip.setStrokeWidth(1.7);
+            marks.getChildren().add(tip);
+        } else {
+            Polygon tip = new Polygon(end, y, back, y - 4.5, back, y + 4.5);
+            tip.setFill(color);
+            marks.getChildren().add(tip);
+        }
+    }
+
+    private void addGap(String text, double y, double width) {
+        Line rule = line(20, y - 8, width - 20, y - 8, LINE, true);
+        Label label = new Label(text);
+        label.getStyleClass().add("sequence-gap");
+        label.relocate(28, y - 23);
+        marks.getChildren().addAll(rule, label);
+    }
+
+    private static Line line(double x1, double y1, double x2, double y2, Color color, boolean dashed) {
+        Line result = new Line(x1, y1, x2, y2);
+        result.setStroke(color);
+        if (dashed) result.getStrokeDashArray().setAll(5.0, 5.0);
+        return result;
+    }
+
+    private static Color messageColor(Type type) {
+        return switch (type) {
+            case RETURN, RESULT -> RETURN;
+            case CREATE -> CREATE;
+            case THROW -> THROW;
+            default -> CALL;
+        };
+    }
+
+    static Canvas legendSample(Type type) {
+        Canvas canvas = new Canvas(44, 23);
+        var g = canvas.getGraphicsContext2D();
+        g.setLineWidth(1.7);
+        if (type == null) {
+            g.setStroke(LINE);
+            g.setLineDashes(3, 3);
+            g.strokeLine(22, 1, 22, 22);
+            g.setLineDashes();
+            g.setFill(SELECTED);
+            g.fillRect(17, 4, 10, 15);
+            g.setStroke(CALL);
+            g.strokeRect(17, 4, 10, 15);
+        } else {
+            Color color = messageColor(type);
+            g.setStroke(color);
+            if (type != Type.CALL) g.setLineDashes(5, 4);
+            g.strokeLine(3, 11, 40, 11);
+            g.setLineDashes();
+            if (type == Type.CALL) {
+                g.setFill(color);
+                g.fillPolygon(new double[]{40, 32, 32}, new double[]{11, 6.5, 15.5}, 3);
+            } else {
+                g.strokePolyline(new double[]{32, 40, 32}, new double[]{7, 11, 15}, 3);
+            }
+        }
+        return canvas;
+    }
+
+    private static VBox participantHead(Participant participant) {
+        Label name = new Label(participant.name());
+        name.getStyleClass().add("sequence-name");
+        Label detail = new Label(participant.detail());
+        detail.getStyleClass().add("sequence-type");
+        VBox box = participant.detail().isEmpty() ? new VBox(name) : new VBox(name, detail);
+        box.setAlignment(Pos.CENTER);
+        box.setPrefSize(150, 44);
+        box.getStyleClass().add("sequence-participant");
+        box.setAccessibleText(participant.name() + " " + participant.detail());
+        return box;
+    }
+
+    private String describe(Message message, Map<Lane, Participant> participants) {
+        String description = switch (message.type()) {
+            case CALL -> "Aufruf " + message.label(values);
+            case CREATE -> "Objekterzeugung, beobachteter Konstruktor " + message.constructor(values);
+            case RETURN -> "Rückkehr aus " + MethodNames.display(message.method())
+                + (values && !message.transfer().isEmpty() ? ", Wert " + message.label(true) : "");
+            case RESULT -> "Ergebnis des new-Ausdrucks";
+            case THROW -> "Ausnahme " + message.label(values) + " in " + MethodNames.display(message.method());
+            case GAP -> message.label(values);
+        };
+        SourcePosition source = message.source();
+        return description + "\n" + participants.get(message.from()).name() + " → "
+            + participants.get(message.to()).name()
+            + (source == null ? "" : "\n" + source.file() + ", Zeile " + source.line());
+    }
+
+    private Button messageButton(Message message) {
+        Button button = new Button();
+        button.setManaged(false);
+        button.getStyleClass().add("sequence-message");
+        Tooltip tip = new Tooltip();
+        tip.setShowDelay(Duration.millis(400));
+        tip.setWrapText(true);
+        tip.setMaxWidth(420);
+        button.setTooltip(tip);
+        button.setOnAction(event -> {
+            stopFollowing();
+            select(message);
+        });
+        button.focusedProperty().addListener((obs, previous, focused) -> {
+            if (focused && shown) {
+                stopFollowing();
+                ensureVisible(message, true);
+            }
+        });
+        button.setOnKeyPressed(event -> {
+            if (event.getCode() != KeyCode.UP && event.getCode() != KeyCode.DOWN) return;
+            int increment = event.getCode() == KeyCode.UP ? -1 : 1;
+            for (int i = rendered.indexOf(message) + increment; i >= 0 && i < rendered.size(); i += increment) {
+                Message next = rendered.get(i);
+                if (next.type() == Type.GAP) continue;
+                buttons.get(next.sequence()).requestFocus();
+                select(next);
+                break;
+            }
+            event.consume();
+        });
+        chart.getChildren().add(button);
+        return button;
+    }
+
+    private void stopFollowing() {
+        if (!following) return;
+        setFollowing(false);
+        onReview.run();
+    }
+
+    private void select(Message message) {
+        reviewed = message;
+        reviewedSource.set(message == null ? null : message.source());
+        updateBands();
+    }
+
+    private void updateBands() {
+        long live = rendered.isEmpty() ? 0 : rendered.getLast().sequence();
+        for (var entry : bands.entrySet()) {
+            boolean chosen = reviewed != null && reviewed.sequence() == entry.getKey();
+            Rectangle band = entry.getValue();
+            band.setFill(chosen || (following && live == entry.getKey()) ? SELECTED : Color.TRANSPARENT);
+            band.setStroke(chosen ? CALL : Color.TRANSPARENT);
+        }
+    }
+
+    private void followLast() {
+        if (!rendered.isEmpty()) ensureVisible(rendered.getLast(), false);
+    }
+
+    private void ensureVisible(Message message, boolean focused) {
+        Button button = buttons.get(message.sequence());
+        if (button == null) return;
+        double x = horizontalOffset(), y = verticalOffset();
+        double w = scroll.getViewportBounds().getWidth(), h = scroll.getViewportBounds().getHeight();
+        if (w <= 0 || h <= 0) return;
+        double left = Math.min(button.getLayoutX(), Math.min(columns.get(message.from()), columns.get(message.to()))) - 20;
+        double right = Math.max(button.getLayoutX() + button.getWidth(),
+            Math.max(columns.get(message.from()), columns.get(message.to()))) + 20;
+        if (right - left > w) {
+            left = button.getLayoutX() - 8;
+            right = button.getLayoutX() + button.getWidth() + 8;
+            if (!focused) {
+                double target = columns.get(message.to());
+                left = Math.min(left, target - 90);
+                right = Math.max(right, target + 90);
+            }
+            if (right - left > w) {
+                double center = button.getLayoutX() + button.getWidth() / 2;
+                left = center - w / 2;
+                right = center + w / 2;
+            }
+        }
+        if (left < x) x = left;
+        if (right > x + w) x = right - w;
+        if (button.getLayoutY() < y) y = button.getLayoutY() - 8;
+        if (button.getLayoutY() + ROW + 8 > y + h) y = button.getLayoutY() + ROW + 8 - h;
+        setOffsets(x, y);
+    }
+
+    private double horizontalRange() { return Math.max(0, chart.getWidth() - scroll.getViewportBounds().getWidth()); }
+    private double verticalRange() { return Math.max(0, chart.getHeight() - scroll.getViewportBounds().getHeight()); }
+    private double horizontalOffset() { return scroll.getHvalue() * horizontalRange(); }
+    private double verticalOffset() { return scroll.getVvalue() * verticalRange(); }
+
+    private void setOffsets(double x, double y) {
+        scroll.setHvalue(horizontalRange() == 0 ? 0 : Math.clamp(x / horizontalRange(), 0, 1));
+        scroll.setVvalue(verticalRange() == 0 ? 0 : Math.clamp(y / verticalRange(), 0, 1));
+        syncHeader();
+    }
+
+    private void syncHeader() {
+        headers.setTranslateX(-horizontalOffset());
+        double y = verticalOffset();
+        pinned.forEach((lane, head) -> head.setVisible(!births.containsKey(lane) || births.get(lane) + 22 < y));
+    }
+}

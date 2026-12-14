@@ -86,8 +86,12 @@ public class AgentIntegrationTest {
                     check(f.caller().endsWith(".forward()"), "Caller method must be identified");
                 }
                 if (f.kind() == Kind.EXIT && f.from() == b.id() && f.to() == a.id()) back = true;
-                if (f.kind() == Kind.EXIT && f.method().endsWith(".fail()")) exceptionExit = true;
-                if (f.kind() == Kind.EXIT && f.method().endsWith(".implicitFailure()")) implicitExit = true;
+                if (f.kind() == Kind.EXIT && f.method().endsWith(".fail()"))
+                    exceptionExit = f.exception().equals("IllegalStateException") && f.transfer().isEmpty();
+                if (f.kind() == Kind.EXIT && f.method().endsWith(".implicitFailure()"))
+                    implicitExit = f.exception().equals("ArithmeticException") && f.transfer().isEmpty();
+                if (f.kind() == Kind.EXIT && f.method().endsWith(".forward()"))
+                    check(f.exception().isEmpty(), "A caught exception must not label a successful return");
                 seq = f.sequence(); control(session, seq, 180, "", stepping);
             }
             check(!pausedStops.isEmpty() && pausedStops.getFirst()==Kind.CREATE && pausedStops.getLast()==Kind.REWIRE
@@ -194,6 +198,7 @@ public class AgentIntegrationTest {
             Frame clearing = await(session, gc.sequence());
             while (!clearing.nodes().isEmpty()) clearing = await(session, clearing.sequence());
             check(clearing.activities().isEmpty(), "Recompiling must retire old call frames along with their objects");
+            check(clearing.generation() > gc.generation(), "Recompiling must start a new diagram history");
             Files.createFile(project.resolve("recreate"));
             Frame rebuilt = await(session, clearing.sequence());
             while (rebuilt.nodes().isEmpty()) rebuilt = await(session, rebuilt.sequence());

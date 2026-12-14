@@ -43,10 +43,13 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String GAUGE = "M3 17 A8 8 0 1 1 19 17 M11 12 L16 7 M11 12 A1.5 1.5 0 1 1 8 12 A1.5 1.5 0 1 1 11 12";
     private static final String LINK = "M10 7 L12 5 Q15 2 18 5 L19 6 Q22 9 19 12 L16 15 M12 15 L10 17 Q7 20 4 17 L3 16 Q0 13 3 10 L6 7 M7 15 L15 7";
     private static final String UNLINK = "M5 17 L3 15 Q0 12 4 8 L7 5 M15 17 L18 14 Q21 11 18 8 L16 6 M3 3 L19 19";
+    private static final String OBJECTS = "M2 3 H10 V9 H2 Z M12 13 H20 V19 H12 Z M6 9 V16 H12";
+    private static final String SEQUENCE = "M2 2 H8 V6 H2 Z M14 2 H20 V6 H14 Z M5 6 V20 M17 6 V20 M5 10 H17 M14 8 L17 10 L14 12 M17 15 H5 M8 13 L5 15 L8 17";
     private final Stage stage = new Stage();
     private final Label status = new Label();
     private final Label speedText = new Label("1×");
     private final DiagramCanvas diagram = new DiagramCanvas();
+    private final SequenceDiagram sequence = new SequenceDiagram();
     private final Slider speed = new Slider(0, 5, 2);
     private final Button gc = new Button("GC", icon(TRASH));
     private String pendingGc = "";
@@ -55,11 +58,13 @@ final class DiagramWindow implements TraceClient.Listener {
     private final ToggleButton pause = new ToggleButton("", icon(PAUSE));
     private final Button step = new Button("", icon(STEP));
     private final MenuItem revealSource = new MenuItem("Aktuelle Codezeile zeigen");
+    private final MenuItem revealReviewedSource = new MenuItem("Codezeile der Auswahl zeigen");
     private final CheckMenuItem followSource = new CheckMenuItem("Editor automatisch nachführen");
     private final Button fit = new Button("100 %", icon(FIT));
     private Frame animation;
     private double animationProgress = 1;
     private boolean completingPausedFrame;
+    private boolean reviewingSource;
     private long lastPulse;
 
     private final AnimationTimer timer = new AnimationTimer() {
@@ -148,11 +153,20 @@ final class DiagramWindow implements TraceClient.Listener {
         step.setDisable(true);
         tooltip(step,"Nächsten Schritt zeigen (F8)");
         step.setOnAction(event -> advanceOneStep());
-        MenuButton code = new MenuButton("Code",icon(CODE),revealSource,followSource);
+        MenuButton code = new MenuButton("Code",icon(CODE),revealReviewedSource,revealSource,followSource);
         code.getStyleClass().add("tool-button");
         tooltip(code,"Codezeile im BlueJ-Editor");
         revealSource.setDisable(true);
         revealSource.setOnAction(event -> revealPausedSource());
+        revealReviewedSource.setVisible(false);
+        revealReviewedSource.disableProperty().bind(sequence.reviewedSourceProperty().isNull());
+        revealReviewedSource.setOnAction(event -> Platform.runLater(() -> {
+            var source = sequence.reviewedSourceProperty().get();
+            if (stage.isShowing() && sourceHighlighter != null && source != null) {
+                reviewingSource = true;
+                sourceHighlighter.show(source, SourceHighlighter.Focus.REVEAL, pause.isSelected());
+            }
+        }));
         followSource.selectedProperty().addListener((obs,before,selected) -> {
             if (selected) revealPausedSource();
         });
@@ -171,13 +185,56 @@ final class DiagramWindow implements TraceClient.Listener {
         tooltip(legendButton,"Legende ein- oder ausblenden");
         DiagramLegend legend = new DiagramLegend();
         legend.prefWidthProperty().bind(Bindings.min(322,stage.widthProperty().multiply(.47)));
+        DiagramLegend sequenceLegend = new DiagramLegend(true);
+        sequenceLegend.prefWidthProperty().bind(legend.prefWidthProperty());
+
+        ToggleGroup views = new ToggleGroup();
+        ToggleButton objectsView = viewButton("Objekte", OBJECTS, "Objektdiagramm anzeigen", views);
+        ToggleButton sequenceView = viewButton("Sequenz", SEQUENCE, "Sequenzdiagramm anzeigen", views);
+        views.selectToggle(objectsView);
+        ToggleButton sequenceValues = new ToggleButton("Werte", icon(VALUES));
+        sequenceValues.getStyleClass().add("tool-button");
+        sequenceValues.setSelected(true);
+        tooltip(sequenceValues, "Parameter und Rückgabewerte im Sequenzdiagramm anzeigen");
+        sequenceValues.selectedProperty().addListener((obs, previous, selected) -> sequence.setValues(selected));
+        ToggleButton live = new ToggleButton("Live", icon(FOLLOW));
+        live.getStyleClass().add("tool-button");
+        live.setSelected(true);
+        tooltip(live, "Zu neuen Nachrichten im Sequenzdiagramm scrollen");
+        live.selectedProperty().addListener((obs, previous, selected) -> sequence.setFollowing(selected));
+        sequence.onReview(() -> live.setSelected(false));
+        Button clear = new Button("", icon(TRASH));
+        clear.getStyleClass().add("tool-button");
+        clear.disableProperty().bind(sequence.emptyProperty());
+        tooltip(clear, "Sequenzverlauf leeren");
+        clear.setOnAction(event -> {
+            var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Den bisherigen Sequenzverlauf leeren?",
+                new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE),
+                new ButtonType("Leeren", ButtonBar.ButtonData.OK_DONE));
+            confirm.initOwner(stage);
+            confirm.setTitle("Sequenzverlauf leeren");
+            confirm.setHeaderText(null);
+            confirm.getDialogPane().getStylesheets().add(getClass().getResource("schulzeug.css").toExternalForm());
+            confirm.showAndWait().filter(button -> button.getButtonData() == ButtonBar.ButtonData.OK_DONE)
+                .ifPresent(button -> {
+                    sequence.clear();
+                    live.setSelected(true);
+                    sequenceView.requestFocus();
+                });
+        });
 
         HBox playback = group(pause,step,icon(GAUGE),speed,speedText);
         HBox overlays = group(methods,values,follow);
-        if (sourceHighlighter != null) overlays.getChildren().add(code);
         HBox navigation = group(zoomOut,fit,zoomIn);
-        HBox tools = group(arrange,gc,legendButton,status);
-        FlowPane header = new FlowPane(10,5,playback,overlays,navigation,tools);
+        HBox objectTools = group(arrange,gc);
+        HBox sequenceTools = group(sequenceValues,live,clear);
+        HBox tools = sourceHighlighter == null ? group(legendButton,status) : group(code,legendButton,status);
+        for (HBox box : new HBox[]{overlays,navigation,objectTools,sequenceTools}) {
+            box.managedProperty().bind(box.visibleProperty());
+        }
+        sequenceTools.setVisible(false);
+        FlowPane header = new FlowPane(10,5,group(objectsView,sequenceView),playback,overlays,navigation,
+            objectTools,sequenceTools,tools);
         header.getStyleClass().add("toolbar");
         header.setPadding(new Insets(4,12,4,12));
         connection(false, "Warte auf die Projekt-VM. Falls nötig, Java-VM in BlueJ zurücksetzen.");
@@ -193,9 +250,21 @@ final class DiagramWindow implements TraceClient.Listener {
         BorderPane root = new BorderPane();
         root.setTop(header);
         root.setCenter(viewport);
+        sequenceView.selectedProperty().addListener((obs, before, selected) -> {
+            if (reviewingSource && !selected) restoreCurrentSource();
+            overlays.setVisible(!selected);
+            navigation.setVisible(!selected);
+            objectTools.setVisible(!selected);
+            sequenceTools.setVisible(selected);
+            revealReviewedSource.setVisible(selected);
+            root.setCenter(selected ? sequence : viewport);
+            sequence.setShown(selected);
+            if (legendButton.isSelected()) root.setRight(selected ? sequenceLegend : legend);
+        });
         legendButton.selectedProperty().addListener((obs,before,selected) -> {
-            root.setRight(selected ? legend : null);
-            if (selected) legend.requestFocus();
+            DiagramLegend currentLegend = sequenceView.isSelected() ? sequenceLegend : legend;
+            root.setRight(selected ? currentLegend : null);
+            if (selected) currentLegend.requestFocus();
             else legendButton.requestFocus();
         });
         Scene scene = new Scene(root);
@@ -203,8 +272,12 @@ final class DiagramWindow implements TraceClient.Listener {
         stage.setScene(scene);
 
         client = new TraceClient(project, this);
+        sequence.reviewedSourceProperty().addListener((obs, before, current) -> {
+            if (reviewingSource) restoreCurrentSource();
+        });
         pause.selectedProperty().addListener((obs,before,paused) -> {
             client.setPaused(paused);
+            sequence.setOriginalTempo(!paused && speed.getValue() >= 4.5);
             completingPausedFrame = false;
             pause.setGraphic(icon(paused ? PLAY : PAUSE));
             String action = paused ? "Ausführung fortsetzen (Leertaste)" : "Ausführung pausieren (Leertaste)";
@@ -215,7 +288,7 @@ final class DiagramWindow implements TraceClient.Listener {
                 markPausedSource();
             }
             else {
-                if (sourceHighlighter != null) sourceHighlighter.reset();
+                restoreCurrentSource();
                 diagram.resumeFollowingMotion();
                 if (speed.getValue() >= 4.5) releaseAnimation();
             }
@@ -239,7 +312,6 @@ final class DiagramWindow implements TraceClient.Listener {
         });
         values.selectedProperty().addListener((obs, a, b) -> {
             diagram.setShowValues(b);
-            client.setShowValues(b);
         });
         gc.setOnAction(e -> {
             String request = client.requestGc();
@@ -257,6 +329,7 @@ final class DiagramWindow implements TraceClient.Listener {
             int index = Math.max(0, Math.min(5, (int) Math.round(b.doubleValue())));
             speedText.setText(SPEEDS[index]);
             client.setDelay(DELAYS[index]);
+            sequence.setOriginalTempo(index == 5 && !pause.isSelected());
             if (index == 5 && !pause.isSelected()) releaseAnimation();
         });
         ChangeListener<Boolean> ownerClosed = (obs, was, showing) -> {
@@ -271,6 +344,18 @@ final class DiagramWindow implements TraceClient.Listener {
             onClose.run();
         });
         timer.start();
+    }
+
+    private static ToggleButton viewButton(String label, String path, String description, ToggleGroup group) {
+        ToggleButton button = new ToggleButton(label, icon(path)) {
+            @Override public void fire() {
+                if (!isSelected()) super.fire();
+            }
+        };
+        button.getStyleClass().add("tool-button");
+        button.setToggleGroup(group);
+        tooltip(button, description);
+        return button;
     }
 
     private Button zoomButton(String path,String title,double factor) {
@@ -362,28 +447,33 @@ final class DiagramWindow implements TraceClient.Listener {
     }
 
     @Override public void connected() {
+        reviewingSource = false;
         if (sourceHighlighter != null) sourceHighlighter.reset();
         resetGc(true);
         pause.setDisable(false);
         resetPlayback();
         diagram.reset();
+        sequence.reset(true);
         connection(true, "Mit der Projekt-VM verbunden");
     }
 
     @Override public void disconnected() {
+        reviewingSource = false;
         if (sourceHighlighter != null) sourceHighlighter.reset();
         resetGc(false);
         pause.setDisable(true);
         pause.setSelected(false);
         resetPlayback();
         diagram.reset();
+        sequence.reset(false);
         connection(false, "Projekt-VM nicht erreichbar. Java-VM in BlueJ zurücksetzen.");
     }
 
     @Override public void frame(Frame frame) {
+        sequence.accept(frame);
         if (!pendingGc.isEmpty() && frame.gcCompleted().equals(pendingGc)) resetGc(true);
         if (frame.kind() == Kind.SNAPSHOT) {
-            if (sourceHighlighter != null) sourceHighlighter.clearMark();
+            if (sourceHighlighter != null && !reviewingSource) sourceHighlighter.clearMark();
             resetPlayback();
             diagram.setFrame(frame, 1);
         } else {
@@ -435,14 +525,25 @@ final class DiagramWindow implements TraceClient.Listener {
     }
 
     private void markPausedSource() {
+        reviewingSource = false;
         showPausedSource(followSource.isSelected() ? SourceHighlighter.Focus.FOLLOW : SourceHighlighter.Focus.KEEP);
     }
 
     private void revealPausedSource() {
         // BlueJ can activate a separate window. Let JavaFX dismiss the menu first.
         Platform.runLater(() -> {
-            if (stage.isShowing()) showPausedSource(SourceHighlighter.Focus.REVEAL);
+            if (stage.isShowing()) {
+                reviewingSource = false;
+                showPausedSource(SourceHighlighter.Focus.REVEAL);
+            }
         });
+    }
+
+    private void restoreCurrentSource() {
+        reviewingSource = false;
+        if (sourceHighlighter == null) return;
+        sourceHighlighter.reset();
+        if (pause.isSelected()) markPausedSource();
     }
 
     private void showPausedSource(SourceHighlighter.Focus focus) {

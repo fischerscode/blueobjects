@@ -24,7 +24,6 @@ final class TraceClient implements AutoCloseable {
     });
     private final String client = UUID.randomUUID().toString();
     private volatile int delay = 750;
-    private volatile boolean showValues;
     private volatile boolean paused;
     private volatile long ack;
     private String gcRequest = "";
@@ -40,7 +39,6 @@ final class TraceClient implements AutoCloseable {
     }
 
     void setDelay(int delay) { this.delay = delay; }
-    void setShowValues(boolean show) { showValues = show; }
     void setPaused(boolean value) { paused = value; }
 
     synchronized String requestGc() {
@@ -65,8 +63,9 @@ final class TraceClient implements AutoCloseable {
                 gcRequest = "";
                 Platform.runLater(() -> { if (!closed) listener.connected(); });
             }
+            // The sequence history also needs values from calls made in the object view.
             Wire.writeControl(next.resolve("control"),
-                new Wire.Control(client, ack, System.currentTimeMillis(), delay, gcRequest, showValues, paused));
+                new Wire.Control(client, ack, System.currentTimeMillis(), delay, gcRequest, true, paused));
             Frame frame;
             try { frame = Wire.readFrame(next.resolve("frame")); }
             catch (IOException e) { return; } // The agent is producing its first frame.

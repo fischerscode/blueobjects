@@ -3,6 +3,7 @@ package blueobjects.ui;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.canvas.Canvas;
+import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
@@ -15,7 +16,21 @@ final class DiagramLegend extends ScrollPane {
     }
 
     DiagramLegend() {
-        VBox content = new VBox(8,
+        this(false);
+    }
+
+    DiagramLegend(boolean sequence) {
+        VBox content = sequence ? new VBox(8,
+            heading("Nachrichten"),
+            row(SequenceDiagram.legendSample(SequenceHistory.Type.CALL), "Methodenaufruf", ""),
+            row(SequenceDiagram.legendSample(SequenceHistory.Type.RETURN), "Rückkehr", "Bei eingeschalteten Werten steht der Rückgabewert am Pfeil."),
+            row(SequenceDiagram.legendSample(SequenceHistory.Type.CREATE), "Objekterzeugung", "Die Lebenslinie beginnt an der Objektkarte."),
+            row(SequenceDiagram.legendSample(SequenceHistory.Type.THROW), "Ausnahme", "Am Pfeil steht der Typ der Ausnahme."),
+            heading("Lebenslinien"),
+            row(SequenceDiagram.legendSample(null), "Aktivierung", "Der Balken reicht vom Aufruf bis zur Rückkehr. Selbstaufrufe haben einen versetzten Balken."),
+            heading("Abspielen"),
+            row(Symbol.CODE,"F8 zeigt das nächste Ereignis","Zuweisungen siehst du im Objektdiagramm. Wähle eine Nachricht aus, um ihre Codezeile im Menü „Code“ zu öffnen."))
+            : new VBox(8,
             heading("Bindungen"),
             row(Symbol.FIELD,"Attribut zeigt auf ein Objekt"),
             row(Symbol.VARIABLE,"Parameter oder lokale Variable"),
@@ -36,7 +51,7 @@ final class DiagramLegend extends ScrollPane {
         setFitToWidth(true);
         setHbarPolicy(ScrollBarPolicy.NEVER);
         setMinWidth(190);
-        setAccessibleText("Legende des Objektdiagramms");
+        setAccessibleText(sequence ? "Legende des Sequenzdiagramms" : "Legende des Objektdiagramms");
         getStyleClass().add("diagram-legend");
     }
 
@@ -52,6 +67,10 @@ final class DiagramLegend extends ScrollPane {
         Canvas icon = new Canvas(44,23);
         DiagramCanvas.drawLegendGlyph(icon.getGraphicsContext2D(),symbol);
         icon.setMouseTransparent(true);
+        return row(icon, title, detail);
+    }
+
+    private static HBox row(Node icon, String title, String detail) {
         Label label = new Label(title);
         label.setWrapText(true);
         VBox description = new VBox(2,label);

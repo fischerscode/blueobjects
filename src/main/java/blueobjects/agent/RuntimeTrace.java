@@ -46,7 +46,7 @@ public final class RuntimeTrace {
             return new ConcurrentHashMap<>();
         }
     };
-    private long nextObject = 1, sequence;
+    private long nextObject = 1, sequence, generation;
     private long lastSnapshot;
     private volatile Control lease;
     private volatile ClassLoader projectLoader;
@@ -132,8 +132,18 @@ public final class RuntimeTrace {
     public static void exit(int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
-            try { runtime.exitMethod(null, null, line); }
+            try { runtime.exitMethod(null, null, line, ""); }
             catch (RuntimeException | LinkageError ignored) {}
+        }
+    }
+
+    public static void exitThrown(Throwable thrown) {
+        RuntimeTrace runtime = instance;
+        if (runtime != null) {
+            try {
+                String type = thrown.getClass().getName();
+                runtime.exitMethod(null, null, 0, type.substring(type.lastIndexOf('.') + 1));
+            } catch (RuntimeException | LinkageError ignored) {}
         }
     }
 
@@ -143,7 +153,7 @@ public final class RuntimeTrace {
             try {
                 RawTransfer transfer = runtime.capturesValues()
                     ? new RawTransfer(new Object[]{value}, "", primitive ? 1 : 0, 1) : null;
-                runtime.exitMethod(transfer, primitive ? null : value, line);
+                runtime.exitMethod(transfer, primitive ? null : value, line, "");
             } catch (RuntimeException | LinkageError ignored) {}
         }
     }
@@ -222,6 +232,7 @@ public final class RuntimeTrace {
         ClassLoader current = projectLoader;
         if (current == tracedLoader) return;
         tracedLoader = current;
+        generation++;
         objects.clear();
         externalReferences.clear();
         nameCounters.clear();
@@ -470,7 +481,7 @@ public final class RuntimeTrace {
         } finally { lock.unlock(); }
     }
 
-    private void exitMethod(RawTransfer transfer, Object result, int line) {
+    private void exitMethod(RawTransfer transfer, Object result, int line, String exception) {
         lock.lock();
         try {
             synchronizeLoader();
@@ -487,7 +498,7 @@ public final class RuntimeTrace {
             long returned = projectReference(result);
             if (caller != null && returned != 0) caller.returned = returned;
             event(kind, call.object, target, call.method, caller == null ? "" : caller.method, 0, "", transfer,
-                returned, CallOrigins.EMPTY, call.position(line));
+                returned, CallOrigins.EMPTY, call.position(line), exception);
         } finally { lock.unlock(); }
     }
 
@@ -505,6 +516,12 @@ public final class RuntimeTrace {
 
     private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
                        String field, RawTransfer raw, long returned, CallOrigins origins, SourcePosition source) {
+        event(kind, from, to, method, caller, previousTarget, field, raw, returned, origins, source, "");
+    }
+
+    private void event(Kind kind, long from, long to, String method, String caller, long previousTarget,
+                       String field, RawTransfer raw, long returned, CallOrigins origins, SourcePosition source,
+                       String exception) {
         if (tracedLoader != projectLoader) return;
         Control control = lease;
         if (control == null || !control.live() || (control.delay() == 0 && !control.paused())) return;
@@ -524,7 +541,7 @@ public final class RuntimeTrace {
             long eventReceiver = kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0;
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
                 duration, snapshot(eventReceiver, returned, transfer), activities(), completedGc, transfer,
-                Thread.currentThread().threadId(), returned, origins, source));
+                Thread.currentThread().threadId(), returned, origins, source, generation, exception));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
@@ -578,7 +595,8 @@ public final class RuntimeTrace {
                     long now = System.nanoTime();
                     if (now - lastSnapshot < 100_000_000L) continue;
                     Wire.writeFrame(dir.resolve("frame"), new Frame(++sequence, Kind.SNAPSHOT, 0, 0,
-                        "", "", 0, "", 0, snapshot(0, 0, Transfer.EMPTY), activities(), completedGc, Transfer.EMPTY));
+                        "", "", 0, "", 0, snapshot(0, 0, Transfer.EMPTY), activities(), completedGc, Transfer.EMPTY,
+                        0, 0, CallOrigins.EMPTY, null, generation, ""));
                     published = true;
                     lastSnapshot = now;
                 } finally { lock.unlock(); }

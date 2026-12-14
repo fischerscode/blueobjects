@@ -35,6 +35,10 @@ final class SourceHighlighter {
     }
 
     void show(SourcePosition source, Focus focus) {
+        show(source, focus, true);
+    }
+
+    void show(SourcePosition source, Focus focus, boolean stepEnabled) {
         try {
             JavaEditor javaEditor = editorAt(source,focus != Focus.KEEP);
             if (javaEditor == null || !(EditorBridge.getJavaEditor(javaEditor) instanceof FlowEditor editor)) {
@@ -50,7 +54,7 @@ final class SourceHighlighter {
                 if (editor.getStepLine() != -1) return; // A BlueJ debugger session owns this mark.
             }
             if (bringToFront) javaEditor.setVisible(true);
-            followKeys(editor.getWindow());
+            followKeys(stepEnabled ? editor.getWindow() : null);
             if (alreadyMarked) return;
             editor.setStepMark(source.line(),null,false,null);
             markedEditor = editor;
