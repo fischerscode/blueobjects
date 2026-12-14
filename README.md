@@ -1,6 +1,6 @@
 # BlueObjects
 
-BlueObjects zeigt Java-Objekte und ihre Referenzen live in BlueJ. Ein wandernder Punkt zeigt den Weg eines Methodenaufrufs. Du kannst die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
+BlueObjects zeigt Java-Ausführungen live in BlueJ. **Objekte** zeigt die Objekte und ihre Referenzen. **Sequenz** zeigt, wer wen aufruft und welche Werte zurückkommen. Du kannst in beiden Ansichten die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
 
 ![BlueObjects zeigt eine verkettete Liste. Der blaue Aufrufpunkt wandert über das Attribut nachfolger von einem Knoten zum nächsten.](docs/media/objektdiagramm.png)
 
@@ -22,7 +22,7 @@ BlueObjects zeigt Java-Objekte und ihre Referenzen live in BlueJ. Ein wandernder
    | Linux | `~/.bluej/extensions2/` |
    | macOS | `~/Library/Preferences/org.bluej/extensions2/` |
 
-3. BlueJ starten und ein Projekt öffnen. **Werkzeuge → Live-Objektdiagramm** öffnet das Diagramm.
+3. BlueJ starten und ein Projekt öffnen. **Werkzeuge → Live-Diagramme** öffnet BlueObjects.
 4. Falls das Diagramm auf die Projekt-VM wartet, in BlueJ die **Java-VM zurücksetzen**. Dabei wird die Objektbank geleert. Anschließend wieder ein Objekt erzeugen.
 
 Zum Deinstallieren BlueJ schließen, die JAR aus dem Erweiterungsordner entfernen und BlueJ neu starten. [BlueJ-Dokumentation zur Installation von Erweiterungen](https://www.bluej.org/extensions/extensions2.html)
@@ -39,6 +39,14 @@ BlueObjects funktioniert mit deinem bestehenden Projekt. Für die Unterrichtsvor
 - `vorneEntfernen()` löst den ersten Knoten aus der Liste. `leeren()` setzt die Liste auf einen Abschluss. `beispielFuellen()` baut die Ausgangsliste erneut auf.
 
 Das zweite Beispiel im Repository ist [Verleih](examples/Verleih).
+
+### Zwischen Objekten und Sequenz wechseln
+
+1. Erzeuge in BlueJ eine `Liste` und starte `summe()`. In **Objekte** kannst du verfolgen, über welches Attribut jeweils der nächste Knoten erreicht wird.
+2. Wechsle zu **Sequenz**. Lies den Ablauf von oben nach unten. Durchgezogene Pfeile führen zu den Empfängern. Gestrichelte Pfeile mit `0`, `30`, `50`, `60` und `60` zeigen die Rückgaben. Die Balken reichen vom Aufruf bis zur Rückkehr.
+3. Wähle eine Nachricht aus und öffne bei Bedarf **Code → Codezeile der Auswahl zeigen**. Mit **Live** springst du wieder zur neuesten Nachricht. **Werte** blendet Parameter und Rückgabewerte ein oder aus. Die **Legende** erklärt die Zeichen der aktuellen Ansicht.
+
+Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachrichten. Die Papierkorb-Schaltfläche in **Sequenz** startet mit leerem Verlauf. Eine neu gestartete Projekt-VM oder ein neuer Klassenlader beim Kompilieren beginnt ebenfalls einen neuen Verlauf. Bei **Originaltempo** im laufenden Betrieb werden nur Objektzustände übertragen. Nach dem Wechsel in ein langsameres Tempo oder in die Pause markiert das Diagramm die unterbrochene Aufzeichnung.
 
 ### Darstellung
 
@@ -73,7 +81,7 @@ BlueJ JVM                                   Projekt-JVM
 ```
 
 - Die Erweiterung registriert den Agenten für zukünftige Projekt-VMs über BlueJs interne Argumentliste. Der Portable-Starter gibt die Argumente ausdrücklich mit. Ein dynamisches Attach ist nicht nötig; Schülerquellcode wird nicht verändert.
-- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, Konstruktoren, den Ergebniswert von `new` sowie direkte Zuweisungen an Referenzattribute und lokale Referenzvariablen. Die Operandenanalyse bestimmt für Aufrufe, an welchen Lesestellen Empfänger und Argumente geladen wurden. Die BlueJ-Laufzeit `ExecServer` meldet die Registrierung, Entfernung und das Leeren der Objektbank beim Wechsel des Klassenladers.
+- Der ASM-Transformer beobachtet Methoden-Ein-/Austritte, entweichende Ausnahmen, Konstruktoren, den Ergebniswert von `new` sowie direkte Zuweisungen an Referenzattribute und lokale Referenzvariablen. Die Operandenanalyse bestimmt für Aufrufe, an welchen Lesestellen Empfänger und Argumente geladen wurden. Die BlueJ-Laufzeit `ExecServer` meldet die Registrierung, Entfernung und das Leeren der Objektbank beim Wechsel des Klassenladers.
 - Vor einer Referenzzuweisung liest der Agent bei geöffneter, verlangsamter Anzeige das alte Referenzziel; das Ereignis wird erst nach erfolgreichem Schreiben erzeugt. Strings sind dabei Werte, keine Objekte im Diagramm.
 - Die Identitätsregistrierung und die zusätzlichen Objektbank-Zuordnungen verwenden schwache Referenzen. Das Diagramm hält Objekte nicht am Leben. Nach dem Garbage Collector verschwinden Knoten und ihre Verbindungen aus dem Diagramm.
 - Beide VMs tauschen nur lokale, atomisch geschriebene Dateien aus. Pro Ereignis wartet der User-Thread auf die Animationsbestätigung. Heartbeats und Zeitlimits verhindern unbegrenztes Warten auf ein geschlossenes Fenster. Die reguläre Installation nutzt `~/.blueobjects/`, die Portable-Version ihren eigenen temporären Laufzeitordner.
@@ -85,6 +93,7 @@ BlueJ JVM                                   Projekt-JVM
 - Ein Empfängerpfad setzt eine eindeutig bestimmbare Lesestelle und eine sichtbare passende Bindung voraus. Bedingte Ausdrücke mit mehreren möglichen Quellen, fertige Methodenergebnisse und Bibliotheksübergänge können einen neutralen Aufrufweg ergeben.
 - Quellzeilen stammen aus der Zeilentabelle des kompilierten Java-Codes. Ein geänderter Quelltext muss für aktuelle Markierungen übersetzt sein. Mehrere Ereignisse können dieselbe Zeile haben.
 - Wertpakete gibt es in den Animationsstufen für instrumentierte Aufrufe, Rückgaben und den zuerst beobachteten Konstruktorrumpf. **Originaltempo** erzeugt keine Wertpakete. Bibliotheksreferenzen erhalten eine Identitätsmarke, aber keine eigene Objektkarte.
+- Die Sequenz zeigt die beobachteten Aufrufe im Projektcode. Aufrufe von außerhalb des beobachteten Codes beginnen bei **Extern**, beobachtete statische Methoden bei ihrer Klasse. Konstruktorverkettung erzeugt eine Lebenslinie für die gemeinsame Instanz. Der Rückpfeil einer Erzeugung erscheint, wenn das Ergebnis des `new`-Ausdrucks beobachtet wurde.
 - Direkte Attributzuweisungen sind animiert. Referenzänderungen über nicht instrumentierte Bibliotheken, Reflection oder Arrays erscheinen in regulären Momentaufnahmen, ohne eigene Zuweisungsanimation.
 - Grau zeigt fehlende Erreichbarkeit im **sichtbaren** Objektgraphen. Für lokale Variablen werden Debug-Informationen benötigt. Statische Felder, Bibliotheken und der BlueJ-Debugger können weitere Referenzen halten. Bei einer Freigabe durch die JVM verschwindet die Karte.
 - Verzögert wird an Methoden- und Referenzzuweisungsgrenzen, nicht nach jeder Anweisung. Beobachtung kann das Timing zeitkritischen nebenläufigen Codes beeinflussen. Konstruktoren werden erst nach der Initialisierung des Empfängers instrumentiert.
