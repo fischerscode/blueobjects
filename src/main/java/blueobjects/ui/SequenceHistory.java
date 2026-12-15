@@ -1,6 +1,7 @@
 package blueobjects.ui;
 
 import blueobjects.protocol.MethodNames;
+import blueobjects.protocol.Wire;
 import blueobjects.protocol.Wire.Frame;
 import blueobjects.protocol.Wire.SourcePosition;
 import blueobjects.protocol.Wire.Transfer;
@@ -18,9 +19,9 @@ import java.util.stream.Collectors;
 
 /** Bounded, frame-independent history shared by both diagram views. */
 final class SequenceHistory {
-    static final int CAPACITY = 160;
+    static final int CAPACITY = Wire.MAX_SEQUENCE_MESSAGES;
 
-    enum Type { CALL, CREATE, RETURN, RESULT, THROW, GAP }
+    enum Type { CALL, CREATE, RETURN, RESULT, THROW, GAP, COLLECTED }
 
     record Lane(long object, String owner) {
         static final Lane OUTSIDE = new Lane(0, "");
@@ -29,7 +30,9 @@ final class SequenceHistory {
     record Participant(Lane lane, String name, String detail) {}
 
     record Message(long sequence, Type type, Lane from, Lane to, long thread, String method,
-                   Transfer transfer, SourcePosition source, String exception) {
+                   Transfer transfer, SourcePosition source, String exception, List<Lane> reclaimed) {
+        boolean isNotice() { return type == Type.GAP || type == Type.COLLECTED; }
+
         String label(boolean values) {
             return switch (type) {
                 case CALL -> invocation(MethodNames.display(method), values);
@@ -38,6 +41,7 @@ final class SequenceHistory {
                 case RESULT -> "Objektreferenz";
                 case THROW -> exception.replace('$', '.');
                 case GAP -> "Aufzeichnung unterbrochen";
+                case COLLECTED -> "Freigegeben";
             };
         }
 
@@ -62,7 +66,9 @@ final class SequenceHistory {
 
     private final Map<Lane, Participant> participants = new LinkedHashMap<>();
     private final ArrayDeque<Message> messages = new ArrayDeque<>();
+    private final Set<Lane> reclaimed = new HashSet<>();
     private long generation = -1;
+    private long nextNotice = -1;
     private boolean interrupted;
     private boolean trimmed;
 
@@ -74,6 +80,8 @@ final class SequenceHistory {
     void clear() {
         participants.clear();
         messages.clear();
+        reclaimed.clear();
+        nextNotice = -1;
         interrupted = false;
         trimmed = false;
     }
@@ -110,11 +118,21 @@ final class SequenceHistory {
             case NEW_RESULT -> Type.RESULT;
             default -> null;
         };
-        if (type == null) return changed;
+        if (type != null) appendMessage(frame, type, names);
+        List<Lane> newlyReclaimed = frame.reclaimed().stream().map(id -> lane(id, ""))
+            .filter(participants::containsKey).filter(reclaimed::add).toList();
+        if (!newlyReclaimed.isEmpty()) addNotice(Type.COLLECTED, newlyReclaimed);
+        trim();
+        return changed || type != null || !newlyReclaimed.isEmpty();
+    }
 
+    private void addNotice(Type type, List<Lane> lanes) {
+        messages.addLast(new Message(nextNotice--, type, null, null, 0, "", Transfer.EMPTY, null, "", lanes));
+    }
+
+    private void appendMessage(Frame frame, Type type, Map<Long, Participant> names) {
         if (interrupted) {
-            messages.addLast(new Message(-frame.sequence(), Type.GAP, null, null, 0, "",
-                Transfer.EMPTY, null, ""));
+            addNotice(Type.GAP, List.of());
             interrupted = false;
         }
 
@@ -131,8 +149,10 @@ final class SequenceHistory {
             return reference == null ? value : new TransferValue(value.parameter(), reference.name(), value.reference());
         }).toList();
         messages.addLast(new Message(frame.sequence(), type, from, to, frame.thread(), frame.method(),
-            new Transfer(values, frame.transfer().omitted()), frame.source(), frame.exception()));
+            new Transfer(values, frame.transfer().omitted()), frame.source(), frame.exception(), List.of()));
+    }
 
+    private void trim() {
         if (messages.size() > CAPACITY) {
             trimmed = true;
             while (messages.size() > CAPACITY) messages.removeFirst();
@@ -141,10 +161,11 @@ final class SequenceHistory {
             for (Message message : messages) {
                 inUse.add(message.from());
                 inUse.add(message.to());
+                inUse.addAll(message.reclaimed());
             }
             participants.keySet().retainAll(inUse);
+            reclaimed.retainAll(inUse);
         }
-        return true;
     }
 
     private void addParticipant(Lane lane, Map<Long, Participant> names) {
@@ -178,6 +199,17 @@ final class SequenceHistory {
                 for (OpenCall call : open)
                     activations.add(new Activation(call.lane(), call.row(), row - 1, call.slot()));
                 open.clear();
+                placements.add(new Placement(-1, -1));
+                continue;
+            }
+            if (message.type() == Type.COLLECTED) {
+                for (var calls = open.iterator(); calls.hasNext();) {
+                    OpenCall call = calls.next();
+                    if (message.reclaimed().contains(call.lane())) {
+                        activations.add(new Activation(call.lane(), call.row(), row, call.slot()));
+                        calls.remove();
+                    }
+                }
                 placements.add(new Placement(-1, -1));
                 continue;
             }

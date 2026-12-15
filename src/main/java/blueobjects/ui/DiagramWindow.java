@@ -208,9 +208,12 @@ final class DiagramWindow implements TraceClient.Listener {
         CheckMenuItem animate = new CheckMenuItem("Animationen");
         animate.setSelected(true);
         animate.selectedProperty().addListener((obs, previous, selected) -> sequence.setAnimations(selected));
+        MenuItem collect = new MenuItem("Garbage Collection anstoßen");
+        collect.disableProperty().bind(gc.disableProperty());
+        collect.setOnAction(event -> gc.fire());
         MenuItem clear = new MenuItem("Verlauf leeren …");
         clear.disableProperty().bind(sequence.emptyProperty());
-        MenuButton sequenceOptions = new MenuButton("", icon(OPTIONS), animate, new SeparatorMenuItem(), clear);
+        MenuButton sequenceOptions = new MenuButton("", icon(OPTIONS), animate, new SeparatorMenuItem(), collect, clear);
         sequenceOptions.getStyleClass().add("tool-button");
         tooltip(sequenceOptions, "Sequenzoptionen");
         clear.setOnAction(event -> {

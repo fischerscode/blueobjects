@@ -17,7 +17,9 @@ public final class Wire {
     public static final int MAX_DELAY = 2000;
     public static final long LEASE_MS = 3000;
     public static final int MAX_FRAME_REFERENCES = 256;
-    public static final int VERSION = 12;
+    public static final int MAX_SEQUENCE_MESSAGES = 160;
+    public static final int MAX_SEQUENCE_OBJECTS = MAX_SEQUENCE_MESSAGES * 2;
+    public static final int VERSION = 13;
 
     public record Field(String key, String name, String value, long target) {}
     public record Node(long id, String name, String type, List<Field> fields, List<String> methods,
@@ -48,7 +50,14 @@ public final class Wire {
     public record Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                         long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
                         String gcCompleted, Transfer transfer, long thread, long resultReference, CallOrigins origins,
-                        SourcePosition source, long generation, String exception) {
+                        SourcePosition source, long generation, String exception, List<Long> reclaimed) {
+        public Frame(long sequence, Kind kind, long from, long to, String method, String caller,
+                     long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
+                     String gcCompleted, Transfer transfer, long thread, long resultReference, CallOrigins origins,
+                     SourcePosition source, long generation, String exception) {
+            this(sequence, kind, from, to, method, caller, previousTarget, field, duration, nodes, activities,
+                gcCompleted, transfer, thread, resultReference, origins, source, generation, exception, List.of());
+        }
         public Frame(long sequence, Kind kind, long from, long to, String method, String caller,
                      long previousTarget, String field, int duration, List<Node> nodes, List<Activity> activities,
                      String gcCompleted, Transfer transfer, long thread, long resultReference, CallOrigins origins,
@@ -142,6 +151,8 @@ public final class Wire {
             out.writeLong(f.from); out.writeLong(f.to); out.writeUTF(f.method); out.writeUTF(f.caller); out.writeLong(f.previousTarget); out.writeUTF(f.field); out.writeInt(f.duration);
             out.writeLong(f.thread); out.writeLong(f.resultReference);
             out.writeLong(f.generation); out.writeUTF(f.exception);
+            out.writeInt(f.reclaimed.size());
+            for (long id : f.reclaimed) out.writeLong(id);
             out.writeBoolean(f.source != null);
             if (f.source != null) {
                 out.writeUTF(f.source.owner); out.writeUTF(f.source.file); out.writeInt(f.source.line);
@@ -192,6 +203,8 @@ public final class Wire {
             long threadId = in.readLong(), resultReference = in.readLong();
             long generation = in.readLong();
             String exception = in.readUTF();
+            List<Long> reclaimed = new ArrayList<>();
+            for (int n = count(in, MAX_SEQUENCE_OBJECTS); n > 0; n--) reclaimed.add(in.readLong());
             SourcePosition source = in.readBoolean() ? new SourcePosition(in.readUTF(), in.readUTF(), in.readInt()) : null;
             if (source != null && (source.line <= 0 || source.line > 65535)) throw new IOException("Invalid source line");
             Binding receiver = in.readBoolean() ? readBinding(in) : null;
@@ -230,7 +243,8 @@ public final class Wire {
                 values.add(new TransferValue(in.readUTF(), in.readUTF(), in.readLong()));
             return new Frame(seq, Kind.values()[kind], from, to, method, caller, previousTarget, field, duration,
                 List.copyOf(nodes), List.copyOf(activities), gcCompleted, new Transfer(List.copyOf(values), omitted),
-                threadId, resultReference, new CallOrigins(receiver, List.copyOf(arguments)), source, generation, exception);
+                threadId, resultReference, new CallOrigins(receiver, List.copyOf(arguments)), source, generation, exception,
+                List.copyOf(reclaimed));
         }
     }
 

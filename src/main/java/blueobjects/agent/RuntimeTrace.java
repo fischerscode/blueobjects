@@ -21,6 +21,7 @@ public final class RuntimeTrace {
     private final Map<String, Integer> nameCounters = new HashMap<>();
     private final Map<BenchKey, WeakReference<Object>> bench = new ConcurrentHashMap<>();
     private final Map<Long, Deque<Call>> stacks = new HashMap<>();
+    private final SequencedMap<Long, Boolean> sequenceObjects = new LinkedHashMap<>();
     private final ClassValue<Boolean> projectClass = new ClassValue<>() {
         @Override protected Boolean computeValue(Class<?> type) {
             return ProjectTransformer.belongsTo(project, type.getProtectionDomain());
@@ -237,6 +238,7 @@ public final class RuntimeTrace {
         externalReferences.clear();
         nameCounters.clear();
         stacks.clear();
+        sequenceObjects.clear();
         lastSnapshot = 0;
     }
 
@@ -539,9 +541,16 @@ public final class RuntimeTrace {
         try {
             Transfer transfer = raw != null && control.showValues() ? describe(raw) : Transfer.EMPTY;
             long eventReceiver = kind == Kind.EXIT || kind == Kind.REWIRE || kind == Kind.CONSTRUCTOR_EXIT ? from : 0;
+            switch (kind) {
+                case ENTER, EXIT, CREATE, NEW_RESULT -> observeSequenceObjects(from, to);
+                case CONSTRUCTOR_EXIT -> {
+                    if (!exception.isEmpty()) observeSequenceObjects(from, to);
+                }
+                default -> {}
+            }
             Wire.writeFrame(dir.resolve("frame"), new Frame(seq, kind, from, to, method, caller, previousTarget, field,
                 duration, snapshot(eventReceiver, returned, transfer), activities(), completedGc, transfer,
-                Thread.currentThread().threadId(), returned, origins, source, generation, exception));
+                Thread.currentThread().threadId(), returned, origins, source, generation, exception, reclaimedSequenceObjects()));
             published = true;
             // The actual user thread stops here until the animation has finished.
             // A closed/unresponsive view cannot leave the program suspended indefinitely.
@@ -596,7 +605,7 @@ public final class RuntimeTrace {
                     if (now - lastSnapshot < 100_000_000L) continue;
                     Wire.writeFrame(dir.resolve("frame"), new Frame(++sequence, Kind.SNAPSHOT, 0, 0,
                         "", "", 0, "", 0, snapshot(0, 0, Transfer.EMPTY), activities(), completedGc, Transfer.EMPTY,
-                        0, 0, CallOrigins.EMPTY, null, generation, ""));
+                        0, 0, CallOrigins.EMPTY, null, generation, "", reclaimedSequenceObjects()));
                     published = true;
                     lastSnapshot = now;
                 } finally { lock.unlock(); }
@@ -610,10 +619,23 @@ public final class RuntimeTrace {
     private void reap() {
         Reference<?> dead;
         while ((dead = collected.poll()) != null) {
-            objects.remove(dead);
+            Tracked tracked = objects.remove(dead);
+            if (tracked != null) sequenceObjects.replace(tracked.id, true);
             externalReferences.remove(dead);
         }
         bench.entrySet().removeIf(e -> e.getValue().get() == null);
+    }
+
+    private void observeSequenceObjects(long from, long to) {
+        if (from != 0) sequenceObjects.putLast(from, sequenceObjects.getOrDefault(from, false));
+        if (to != 0) sequenceObjects.putLast(to, sequenceObjects.getOrDefault(to, false));
+        // Every remaining sequence message needs at most two recent participants.
+        while (sequenceObjects.size() > Wire.MAX_SEQUENCE_OBJECTS) sequenceObjects.pollFirstEntry();
+    }
+
+    private List<Long> reclaimedSequenceObjects() {
+        // Repeated snapshots may overwrite each other before the viewer reads them.
+        return sequenceObjects.entrySet().stream().filter(Map.Entry::getValue).map(Map.Entry::getKey).toList();
     }
 
     private long id(Object value) { return track(value).id; }

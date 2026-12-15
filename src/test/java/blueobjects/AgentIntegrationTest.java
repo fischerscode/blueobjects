@@ -190,6 +190,8 @@ public class AgentIntegrationTest {
             }
             check(gc.gcCompleted().equals(gcToken), "Project VM should acknowledge the manual GC request");
             check(gc.nodes().stream().noneMatch(n -> n.id()==collectible), "Collected object must disappear");
+            check(gc.reclaimed().contains(collectible) && !gc.reclaimed().contains(a.id()) && !gc.reclaimed().contains(b.id()),
+                "Only actually collected sequence participants may end their lifelines");
             check(node(gc,a.id()).visiblyReachable() && node(gc,b.id()).visiblyReachable(),
                 "Manual GC must keep objects rooted on the object bench");
             control(session, gc.sequence(), 0);
@@ -199,6 +201,7 @@ public class AgentIntegrationTest {
             while (!clearing.nodes().isEmpty()) clearing = await(session, clearing.sequence());
             check(clearing.activities().isEmpty(), "Recompiling must retire old call frames along with their objects");
             check(clearing.generation() > gc.generation(), "Recompiling must start a new diagram history");
+            check(clearing.reclaimed().isEmpty(), "Recompiling must retire old collection notifications");
             Files.createFile(project.resolve("recreate"));
             Frame rebuilt = await(session, clearing.sequence());
             while (rebuilt.nodes().isEmpty()) rebuilt = await(session, rebuilt.sequence());

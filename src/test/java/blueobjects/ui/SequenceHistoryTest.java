@@ -12,6 +12,7 @@ public class SequenceHistoryTest {
     public static void main(String[] args) {
         recursiveCallsAndParallelThreads();
         constructorsAndValues();
+        actualGarbageCollectionEndsLifelines();
         captureGapsAndResets();
         System.out.println("PASS: sequence calls, returns, recursion, threads, creation, and bounded history");
     }
@@ -83,6 +84,34 @@ public class SequenceHistoryTest {
         check(history.accept(frame(250, Kind.SNAPSHOT, 0, 0, 0, "", "", List.of(), Transfer.EMPTY, 2, ""))
             && history.isEmpty() && history.participants().isEmpty() && !history.isTrimmed(),
             "A new class loader clears both messages and lifelines even without a new call");
+    }
+
+    private static void actualGarbageCollectionEndsLifelines() {
+        SequenceHistory history = new SequenceHistory();
+        Lane first = new Lane(1, "");
+        Lane second = new Lane(2, "");
+        history.accept(frame(1, Kind.ENTER, 0, 1, 10, STEP, ""));
+        history.accept(frame(2, Kind.EXIT, 1, 0, 10, STEP, ""));
+        history.accept(frame(3, Kind.ENTER, 0, 2, 20, STEP, ""));
+        check(!history.accept(frame(4, Kind.SNAPSHOT, 0, 0, 0, "", "", List.of(), Transfer.EMPTY, 1, "")),
+            "An absent node alone does not demonstrate garbage collection");
+        check(history.accept(collection(5, 1L, 3L)), "An observed released participant adds a row");
+        check(!history.accept(collection(6, 1L, 3L)), "Repeated notifications do not add another end");
+        check(history.messages().getLast().type() == Type.COLLECTED
+            && history.messages().getLast().reclaimed().equals(List.of(first)),
+            "Only participants in the sequence have lifelines to end");
+        check(SequenceHistory.layout(history.messages()).activations().contains(new Activation(second, 2, -1, 0)),
+            "Another object's activation continues across the garbage collection row");
+        history.accept(collection(7, 1L, 2L));
+        check(history.messages().getLast().reclaimed().equals(List.of(second)),
+            "Each object retains its own end even if notifications are batched");
+        check(SequenceHistory.layout(history.messages()).activations().contains(new Activation(second, 2, 4, 0)),
+            "A remaining activation on the reclaimed object stops at its lifeline's end");
+    }
+
+    private static Frame collection(long sequence, Long... objects) {
+        return new Frame(sequence, Kind.SNAPSHOT, 0, 0, "", "", 0, "", 0, List.of(), List.of(), "", Transfer.EMPTY,
+            0, 0, CallOrigins.EMPTY, null, 1, "", List.of(objects));
     }
 
     private static Node node(long id, String name) {

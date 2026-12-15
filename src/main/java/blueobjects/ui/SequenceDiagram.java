@@ -256,8 +256,8 @@ final class SequenceDiagram extends BorderPane {
         double oldX = horizontalOffset();
         List<Message> previous = rendered;
         rendered = history.messages();
-        Message latest = rendered.isEmpty() ? null : rendered.getLast();
-        Message animated = latest != null && latest.sequence() == animatedSequence && messageProgress < 1 ? latest : null;
+        Message animated = messageProgress == 1 ? null : rendered.reversed().stream()
+            .filter(message -> message.sequence() == animatedSequence).findFirst().orElse(null);
         moving = null;
         updateStatus();
         if (reviewed != null && !rendered.contains(reviewed)) select(null);
@@ -287,9 +287,13 @@ final class SequenceDiagram extends BorderPane {
         chart.setPrefSize(width, height);
         chart.setMinSize(width, height);
         Set<Lane> appeared = new HashSet<>();
+        Map<Lane, Double> ends = new HashMap<>();
         for (int i = 0; i < rendered.size(); i++) {
             Message message = rendered.get(i);
-            if (message.type() == Type.GAP) continue;
+            if (message.isNotice()) {
+                for (Lane lane : message.reclaimed()) ends.put(lane, rowY(i));
+                continue;
+            }
             appeared.add(message.from());
             if (appeared.add(message.to()) && message.type() == Type.CREATE) births.put(message.to(), rowY(i));
             Rectangle band = new Rectangle(8, rowY(i) - 36, width - 16, ROW - 2);
@@ -308,7 +312,7 @@ final class SequenceDiagram extends BorderPane {
             Lane lane = participant.lane();
             double x = columns.get(lane);
             Double birth = births.get(lane);
-            Line lifeline = line(x, birth == null ? 0 : birth + 21, x, height - 14, LINE, true);
+            Line lifeline = line(x, birth == null ? 0 : birth + 21, x, ends.getOrDefault(lane, height - 14), LINE, true);
             marks.getChildren().add(lifeline);
             if (animated != null && animated.type() == Type.CREATE && animated.to().equals(lane) && birth != null)
                 newLifeline = lifeline;
@@ -340,6 +344,10 @@ final class SequenceDiagram extends BorderPane {
             double y = rowY(i);
             if (message.type() == Type.GAP) {
                 addGap(message.label(values), y, width);
+                continue;
+            }
+            if (message.type() == Type.COLLECTED) {
+                for (Lane lane : message.reclaimed()) addCollectionMark(people.get(lane), y, message.label(values));
                 continue;
             }
             retained.add(message.sequence());
@@ -423,6 +431,19 @@ final class SequenceDiagram extends BorderPane {
         marks.getChildren().addAll(rule, label);
     }
 
+    private void addCollectionMark(Participant participant, double y, String text) {
+        double x = columns.get(participant.lane());
+        Line down = line(x - 6, y - 6, x + 6, y + 6, LINE, false);
+        Line up = line(x - 6, y + 6, x + 6, y - 6, LINE, false);
+        down.setStrokeWidth(2);
+        up.setStrokeWidth(2);
+        Label label = new Label(text);
+        label.getStyleClass().add("legend-detail");
+        label.setAccessibleText(participant.name() + " durch die Garbage Collection freigegeben");
+        label.relocate(x + 13, y - 11);
+        marks.getChildren().addAll(down, up, label);
+    }
+
     private static Line line(double x1, double y1, double x2, double y2, Color color, boolean dashed) {
         Line result = new Line(x1, y1, x2, y2);
         result.setStroke(color);
@@ -452,6 +473,13 @@ final class SequenceDiagram extends BorderPane {
             g.fillRect(17, 4, 10, 15);
             g.setStroke(CALL);
             g.strokeRect(17, 4, 10, 15);
+        } else if (type == Type.COLLECTED) {
+            g.setStroke(LINE);
+            g.setLineDashes(3, 3);
+            g.strokeLine(22, 1, 22, 15);
+            g.setLineDashes();
+            g.strokeLine(17, 10, 27, 20);
+            g.strokeLine(17, 20, 27, 10);
         } else {
             Color color = messageColor(type);
             g.setStroke(color);
@@ -489,7 +517,7 @@ final class SequenceDiagram extends BorderPane {
                 + (values && !message.transfer().isEmpty() ? ", Wert " + message.label(true) : "");
             case RESULT -> "Ergebnis des new-Ausdrucks";
             case THROW -> "Ausnahme " + message.label(values) + " in " + MethodNames.display(message.method());
-            case GAP -> message.label(values);
+            case GAP, COLLECTED -> message.label(values);
         };
         SourcePosition source = message.source();
         return description + "\n" + participants.get(message.from()).name() + " → "
@@ -521,7 +549,7 @@ final class SequenceDiagram extends BorderPane {
             int increment = event.getCode() == KeyCode.UP ? -1 : 1;
             for (int i = rendered.indexOf(message) + increment; i >= 0 && i < rendered.size(); i += increment) {
                 Message next = rendered.get(i);
-                if (next.type() == Type.GAP) continue;
+                if (next.isNotice()) continue;
                 buttons.get(next.sequence()).requestFocus();
                 select(next);
                 break;
@@ -555,15 +583,25 @@ final class SequenceDiagram extends BorderPane {
     }
 
     private void followLast(boolean immediate) {
-        if (!rendered.isEmpty()) ensureVisible(rendered.getLast(), false, immediate);
+        if (rendered.isEmpty()) return;
+        Message latest = rendered.getLast();
+        if (latest.type() != Type.COLLECTED) {
+            ensureVisible(latest, false, immediate);
+            return;
+        }
+        double x = horizontalOffset();
+        double w = scroll.getViewportBounds().getWidth();
+        double center = x + w / 2;
+        double mark = latest.reclaimed().stream().map(columns::get)
+            .min(Comparator.comparingDouble(col -> Math.abs(col - center))).orElse(center);
+        double y = rowY(rendered.size() - 1);
+        revealBounds(mark - 16, mark + 103, y - 18, y + 20, immediate);
     }
 
     private void ensureVisible(Message message, boolean focused, boolean immediate) {
         Button button = buttons.get(message.sequence());
         if (button == null) return;
-        double x = horizontalOffset(), y = verticalOffset();
-        double w = scroll.getViewportBounds().getWidth(), h = scroll.getViewportBounds().getHeight();
-        if (w <= 0 || h <= 0) return;
+        double w = scroll.getViewportBounds().getWidth();
         double left = Math.min(button.getLayoutX(), Math.min(columns.get(message.from()), columns.get(message.to()))) - 20;
         double right = Math.max(button.getLayoutX() + button.getWidth(),
             Math.max(columns.get(message.from()), columns.get(message.to()))) + 20;
@@ -581,10 +619,17 @@ final class SequenceDiagram extends BorderPane {
                 right = center + w / 2;
             }
         }
+        revealBounds(left, right, button.getLayoutY() - 8, button.getLayoutY() + ROW + 8, immediate);
+    }
+
+    private void revealBounds(double left, double right, double top, double bottom, boolean immediate) {
+        double x = horizontalOffset(), y = verticalOffset();
+        double w = scroll.getViewportBounds().getWidth(), h = scroll.getViewportBounds().getHeight();
+        if (w <= 0 || h <= 0) return;
         if (left < x) x = left;
         if (right > x + w) x = right - w;
-        if (button.getLayoutY() < y) y = button.getLayoutY() - 8;
-        if (button.getLayoutY() + ROW + 8 > y + h) y = button.getLayoutY() + ROW + 8 - h;
+        if (top < y) y = top;
+        if (bottom > y + h) y = bottom - h;
         if (immediate || !animations) {
             scrollTarget = null;
             setOffsets(x, y);

@@ -62,6 +62,7 @@ public class Scenario {
         java.lang.ref.Reference.reachabilityFence(independent);
         int result = a.forward();
         if (result != 22) throw new AssertionError("Program changed: " + result);
+        collectible.get().increase();
         Files.writeString(Path.of("done"), "done");
         waitFor("go2");
         int secondResult = a.forward();

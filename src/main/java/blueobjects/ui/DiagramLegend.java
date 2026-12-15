@@ -28,6 +28,7 @@ final class DiagramLegend extends ScrollPane {
             row(SequenceDiagram.legendSample(SequenceHistory.Type.THROW), "Ausnahme", "Am Pfeil steht der Typ der Ausnahme."),
             heading("Lebenslinien"),
             row(SequenceDiagram.legendSample(null), "Aktivierung", "Der Balken reicht vom Aufruf bis zur Rückkehr. Selbstaufrufe haben einen versetzten Balken."),
+            row(SequenceDiagram.legendSample(SequenceHistory.Type.COLLECTED), "Objekt freigegeben", "Die Lebenslinie endet an der beobachteten Garbage Collection."),
             heading("Abspielen"),
             row(Symbol.CODE,"F8 zeigt das nächste Ereignis","Zuweisungen siehst du im Objektdiagramm. Wähle eine Nachricht aus, um ihre Codezeile im Menü „Code“ zu öffnen."))
             : new VBox(8,
