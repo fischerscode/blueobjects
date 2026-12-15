@@ -41,7 +41,7 @@ import java.util.Map;
 import java.util.Set;
 
 final class SequenceDiagram extends BorderPane {
-    private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62;
+    private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62, ACTIVATION_TAIL = 28;
     private static final Color LINE = Color.web("#85858B"),
         CALL = Color.web("#0066D6"), RETURN = Color.web("#237344"), CREATE = Color.web("#6444A1"),
         THROW = Color.web("#B8261D"), SELECTED = Color.web("#DCEEFF");
@@ -70,15 +70,21 @@ final class SequenceDiagram extends BorderPane {
     private Point2D scrollTarget;
     private Runnable onReview = () -> {};
 
-    private record MovingMessage(SequenceArrow arrow, Rectangle band, Rectangle activation, Line lifeline, VBox head) {
+    private record MovingMessage(SequenceArrow arrow, Rectangle band, List<SequenceActivation> activations,
+                                 Line lifeline, VBox head) {
         void show(double progress) {
-            double travel = Math.clamp((progress - .08) / .76, 0, 1);
-            arrow.setProgress(Interpolator.EASE_BOTH.interpolate(0.0, 1.0, travel));
+            double approach = phase(progress, 0, .22);
+            arrow.setProgress(phase(progress, .18, .78));
             band.setOpacity(Interpolator.EASE_OUT.interpolate(.25, 1.0, Math.min(1, progress / .34)));
-            double arrival = Math.clamp((progress - .70) / .30, 0, 1);
-            if (activation != null) activation.setOpacity(arrival);
+            double arrival = phase(progress, .78, 1);
+            for (SequenceActivation activation : activations) activation.show(approach, arrival);
             if (lifeline != null) lifeline.setOpacity(arrival);
             if (head != null) head.setOpacity(arrival);
+        }
+
+        private static double phase(double progress, double start, double end) {
+            double fraction = Math.clamp((progress - start) / (end - start), 0, 1);
+            return Interpolator.EASE_BOTH.interpolate(0.0, 1.0, fraction);
         }
     }
 
@@ -258,6 +264,7 @@ final class SequenceDiagram extends BorderPane {
         rendered = history.messages();
         Message animated = messageProgress == 1 ? null : rendered.reversed().stream()
             .filter(message -> message.sequence() == animatedSequence).findFirst().orElse(null);
+        int animatedRow = animated == null ? -1 : rendered.indexOf(animated);
         moving = null;
         updateStatus();
         if (reviewed != null && !rendered.contains(reviewed)) select(null);
@@ -324,18 +331,21 @@ final class SequenceDiagram extends BorderPane {
 
         List<Activation> layers = layout.activations().stream()
             .sorted(Comparator.comparingInt(Activation::slot)).toList();
-        Rectangle newActivation = null;
+        List<SequenceActivation> growing = new ArrayList<>();
         for (Activation activation : layers) {
             double x = offset(activation.lane(), activation.slot());
             Message call = rendered.get(activation.row());
             double start = rowY(activation.row()) + (call.from().equals(call.to()) ? 13 : 0);
-            double end = activation.endRow() < 0 ? height - 20 : rowY(activation.endRow());
-            Rectangle bar = new Rectangle(x - 5, start, 10, Math.max(12, end - start));
+            boolean open = activation.endRow() < 0;
+            double end = open ? rowY(rendered.size() - 1) + ACTIVATION_TAIL : rowY(activation.endRow());
+            double messageY = rowY(animatedRow);
+            double previousEnd = animatedRow > 0 ? rowY(animatedRow - 1) + ACTIVATION_TAIL : messageY;
+            SequenceActivation bar = new SequenceActivation(x, start, previousEnd, messageY, end, open);
             bar.setFill(SELECTED);
             bar.setStroke(CALL);
-            if (activation.endRow() < 0) bar.getStrokeDashArray().setAll(4.0, 3.0);
             marks.getChildren().add(bar);
-            if (call == animated) newActivation = bar;
+            if (animatedRow >= 0 && (open || activation.endRow() >= animatedRow)) growing.add(bar);
+            else bar.show(1, 1);
         }
 
         Set<Long> retained = new HashSet<>();
@@ -381,7 +391,7 @@ final class SequenceDiagram extends BorderPane {
                 marks.getChildren().add(head);
             }
             if (message == animated) {
-                moving = new MovingMessage(arrow, bands.get(message.sequence()), newActivation, newLifeline, head);
+                moving = new MovingMessage(arrow, bands.get(message.sequence()), growing, newLifeline, head);
                 moving.show(messageProgress);
             } else arrow.setProgress(1);
         }

@@ -17,6 +17,7 @@ if [[ -n ${BLUEJ_LIB:-} ]]; then
   diagram_cp="$testdir/driver:build/blueobjects.jar:$BLUEJ_LIB/*"
   "${JAVA_BIN}javac" --release 21 -cp "$diagram_cp" -d "$testdir/driver" src/test/diagram/blueobjects/ui/*.java
   "${JAVA_BIN}java" -cp "$diagram_cp" blueobjects.ui.RouteSpacingTest
+  "${JAVA_BIN}java" -cp "$diagram_cp" blueobjects.ui.SequenceActivationTest
   "${JAVA_BIN}java" -cp "$diagram_cp" blueobjects.ui.SequenceArrowTest
 fi
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.AgentIntegrationTest \
