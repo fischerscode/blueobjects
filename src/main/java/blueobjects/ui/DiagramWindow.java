@@ -45,6 +45,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private static final String UNLINK = "M5 17 L3 15 Q0 12 4 8 L7 5 M15 17 L18 14 Q21 11 18 8 L16 6 M3 3 L19 19";
     private static final String OBJECTS = "M2 3 H10 V9 H2 Z M12 13 H20 V19 H12 Z M6 9 V16 H12";
     private static final String SEQUENCE = "M2 2 H8 V6 H2 Z M14 2 H20 V6 H14 Z M5 6 V20 M17 6 V20 M5 10 H17 M14 8 L17 10 L14 12 M17 15 H5 M8 13 L5 15 L8 17";
+    private static final String OPTIONS = "M4 5 H18 M4 11 H18 M4 17 H18 M8 3 V7 M14 9 V13 M8 15 V19";
     private final Stage stage = new Stage();
     private final Label status = new Label();
     private final Label speedText = new Label("1×");
@@ -75,6 +76,7 @@ final class DiagramWindow implements TraceClient.Listener {
             if (animation != null && playing)
                 animationProgress = Math.min(1,animationProgress + elapsed*1000/animation.duration());
             diagram.pulse(elapsed,playing,animationProgress);
+            sequence.pulse(elapsed, playing, animationProgress);
             int zoom = diagram.zoomPercent();
             String percent = zoom + " %";
             if (!fit.getText().equals(percent)) fit.setText(percent);
@@ -203,10 +205,14 @@ final class DiagramWindow implements TraceClient.Listener {
         tooltip(live, "Zu neuen Nachrichten im Sequenzdiagramm scrollen");
         live.selectedProperty().addListener((obs, previous, selected) -> sequence.setFollowing(selected));
         sequence.onReview(() -> live.setSelected(false));
-        Button clear = new Button("", icon(TRASH));
-        clear.getStyleClass().add("tool-button");
+        CheckMenuItem animate = new CheckMenuItem("Animationen");
+        animate.setSelected(true);
+        animate.selectedProperty().addListener((obs, previous, selected) -> sequence.setAnimations(selected));
+        MenuItem clear = new MenuItem("Verlauf leeren …");
         clear.disableProperty().bind(sequence.emptyProperty());
-        tooltip(clear, "Sequenzverlauf leeren");
+        MenuButton sequenceOptions = new MenuButton("", icon(OPTIONS), animate, new SeparatorMenuItem(), clear);
+        sequenceOptions.getStyleClass().add("tool-button");
+        tooltip(sequenceOptions, "Sequenzoptionen");
         clear.setOnAction(event -> {
             var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Den bisherigen Sequenzverlauf leeren?",
                 new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE),
@@ -227,7 +233,7 @@ final class DiagramWindow implements TraceClient.Listener {
         HBox overlays = group(methods,values,follow);
         HBox navigation = group(zoomOut,fit,zoomIn);
         HBox objectTools = group(arrange,gc);
-        HBox sequenceTools = group(sequenceValues,live,clear);
+        HBox sequenceTools = group(sequenceValues,live,sequenceOptions);
         HBox tools = sourceHighlighter == null ? group(legendButton,status) : group(code,legendButton,status);
         for (HBox box : new HBox[]{overlays,navigation,objectTools,sequenceTools}) {
             box.managedProperty().bind(box.visibleProperty());
@@ -504,6 +510,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private void releaseAnimation() {
         if (animation == null) return;
         if (animationProgress < 1) diagram.setProgress(1);
+        sequence.finishMessage();
         client.acknowledge(animation);
         resetPlayback();
     }

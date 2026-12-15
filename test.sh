@@ -15,8 +15,9 @@ mkdir -p "$testdir/project" "$testdir/driver"
 "${JAVA_BIN}java" -cp "$testdir/driver" blueobjects.portable.LauncherConfigTest "$testdir/portable"
 if [[ -n ${BLUEJ_LIB:-} ]]; then
   diagram_cp="$testdir/driver:build/blueobjects.jar:$BLUEJ_LIB/*"
-  "${JAVA_BIN}javac" --release 21 -cp "$diagram_cp" -d "$testdir/driver" src/test/diagram/blueobjects/ui/RouteSpacingTest.java
+  "${JAVA_BIN}javac" --release 21 -cp "$diagram_cp" -d "$testdir/driver" src/test/diagram/blueobjects/ui/*.java
   "${JAVA_BIN}java" -cp "$diagram_cp" blueobjects.ui.RouteSpacingTest
+  "${JAVA_BIN}java" -cp "$diagram_cp" blueobjects.ui.SequenceArrowTest
 fi
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.AgentIntegrationTest \
   build/blueobjects.jar "$testdir/project" "$testdir/exchange"

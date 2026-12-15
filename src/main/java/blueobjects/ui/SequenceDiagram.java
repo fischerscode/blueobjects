@@ -4,12 +4,14 @@ import blueobjects.protocol.MethodNames;
 import blueobjects.protocol.Wire.Frame;
 import blueobjects.protocol.Wire.SourcePosition;
 import blueobjects.ui.SequenceHistory.*;
+import javafx.animation.Interpolator;
 import javafx.application.Platform;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.geometry.Insets;
+import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
 import javafx.scene.Group;
 import javafx.scene.canvas.Canvas;
@@ -27,8 +29,6 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Line;
-import javafx.scene.shape.Polygon;
-import javafx.scene.shape.Polyline;
 import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 
@@ -42,7 +42,7 @@ import java.util.Set;
 
 final class SequenceDiagram extends BorderPane {
     private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62;
-    private static final Color SURFACE = Color.WHITE, LINE = Color.web("#85858B"),
+    private static final Color LINE = Color.web("#85858B"),
         CALL = Color.web("#0066D6"), RETURN = Color.web("#237344"), CREATE = Color.web("#6444A1"),
         THROW = Color.web("#B8261D"), SELECTED = Color.web("#DCEEFF");
     private final SequenceHistory history = new SequenceHistory();
@@ -63,7 +63,24 @@ final class SequenceDiagram extends BorderPane {
     private final ReadOnlyBooleanWrapper noMessages = new ReadOnlyBooleanWrapper(true);
     private final ReadOnlyObjectWrapper<SourcePosition> reviewedSource = new ReadOnlyObjectWrapper<>();
     private boolean shown, connected, originalTempo, followQueued, values = true, following = true;
+    private boolean animations = true;
+    private long animatedSequence = -1;
+    private double messageProgress = 1;
+    private MovingMessage moving;
+    private Point2D scrollTarget;
     private Runnable onReview = () -> {};
+
+    private record MovingMessage(SequenceArrow arrow, Rectangle band, Rectangle activation, Line lifeline, VBox head) {
+        void show(double progress) {
+            double travel = Math.clamp((progress - .08) / .76, 0, 1);
+            arrow.setProgress(Interpolator.EASE_BOTH.interpolate(0.0, 1.0, travel));
+            band.setOpacity(Interpolator.EASE_OUT.interpolate(.25, 1.0, Math.min(1, progress / .34)));
+            double arrival = Math.clamp((progress - .70) / .30, 0, 1);
+            if (activation != null) activation.setOpacity(arrival);
+            if (lifeline != null) lifeline.setOpacity(arrival);
+            if (head != null) head.setOpacity(arrival);
+        }
+    }
 
     SequenceDiagram() {
         getStyleClass().add("sequence-diagram");
@@ -96,7 +113,8 @@ final class SequenceDiagram extends BorderPane {
         scroll.vvalueProperty().addListener((obs, previous, current) -> syncHeader());
         scroll.viewportBoundsProperty().addListener((obs, previous, current) -> {
             syncHeader();
-            queueFollow();
+            if (previous.getWidth() != current.getWidth() || previous.getHeight() != current.getHeight())
+                queueFollow();
         });
         scroll.addEventFilter(ScrollEvent.SCROLL, event -> stopFollowing());
         scroll.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
@@ -123,16 +141,26 @@ final class SequenceDiagram extends BorderPane {
         shown = value;
         if (shown) {
             render();
-            queueFollow();
-        }
+            jumpToLatest();
+        } else scrollTarget = null;
     }
 
     void setFollowing(boolean value) {
         following = value;
         if (value) {
             select(null);
-            queueFollow();
-        } else updateBands();
+            jumpToLatest();
+        } else {
+            scrollTarget = null;
+            finishMessage();
+            updateBands();
+        }
+    }
+
+    private void jumpToLatest() {
+        Platform.runLater(() -> {
+            if (shown && following) followLast(true);
+        });
     }
 
     private void queueFollow() {
@@ -140,13 +168,21 @@ final class SequenceDiagram extends BorderPane {
         followQueued = true;
         Platform.runLater(() -> {
             followQueued = false;
-            if (shown && following) followLast();
+            if (shown && following) followLast(false);
         });
     }
 
     void setValues(boolean value) {
         values = value;
         if (shown) render();
+    }
+
+    void setAnimations(boolean enabled) {
+        animations = enabled;
+        if (!enabled) {
+            finishMessage();
+            if (shown && following) followLast(true);
+        }
     }
 
     void setOriginalTempo(boolean value) {
@@ -161,6 +197,9 @@ final class SequenceDiagram extends BorderPane {
     }
 
     void clear() {
+        finishMessage();
+        animatedSequence = -1;
+        scrollTarget = null;
         history.clear();
         noMessages.set(true);
         select(null);
@@ -168,9 +207,36 @@ final class SequenceDiagram extends BorderPane {
     }
 
     void accept(Frame frame) {
+        finishMessage();
         if (history.accept(frame)) {
+            animatedSequence = frame.sequence();
+            if (animations && following && frame.duration() > 0) messageProgress = 0;
             noMessages.set(history.isEmpty());
             if (shown) render();
+        }
+    }
+
+    void pulse(double elapsed, boolean playing, double progress) {
+        if (!animations || !following) return;
+        if (progress > messageProgress) {
+            messageProgress = progress;
+            if (moving != null) moving.show(progress);
+        }
+        if (!shown || !playing || scrollTarget == null) return;
+        Point2D current = new Point2D(horizontalOffset(), verticalOffset());
+        double amount = -Math.expm1(-elapsed / .070);
+        Point2D next = current.interpolate(scrollTarget, amount);
+        if (next.distance(scrollTarget) < .35) {
+            setOffsets(scrollTarget.getX(), scrollTarget.getY());
+            scrollTarget = null;
+        } else setOffsets(next.getX(), next.getY());
+    }
+
+    void finishMessage() {
+        messageProgress = 1;
+        if (moving != null) {
+            moving.show(1);
+            moving = null;
         }
     }
 
@@ -190,6 +256,9 @@ final class SequenceDiagram extends BorderPane {
         double oldX = horizontalOffset();
         List<Message> previous = rendered;
         rendered = history.messages();
+        Message latest = rendered.isEmpty() ? null : rendered.getLast();
+        Message animated = latest != null && latest.sequence() == animatedSequence && messageProgress < 1 ? latest : null;
+        moving = null;
         updateStatus();
         if (reviewed != null && !rendered.contains(reviewed)) select(null);
 
@@ -207,6 +276,7 @@ final class SequenceDiagram extends BorderPane {
 
         Map<Lane, Participant> people = new HashMap<>();
         double nextColumn = LEFT;
+        Line newLifeline = null;
         for (Participant participant : participants) {
             people.put(participant.lane(), participant);
             columns.put(participant.lane(), nextColumn);
@@ -238,7 +308,10 @@ final class SequenceDiagram extends BorderPane {
             Lane lane = participant.lane();
             double x = columns.get(lane);
             Double birth = births.get(lane);
-            marks.getChildren().add(line(x, birth == null ? 0 : birth + 21, x, height - 14, LINE, true));
+            Line lifeline = line(x, birth == null ? 0 : birth + 21, x, height - 14, LINE, true);
+            marks.getChildren().add(lifeline);
+            if (animated != null && animated.type() == Type.CREATE && animated.to().equals(lane) && birth != null)
+                newLifeline = lifeline;
             VBox pinnedHead = participantHead(participant);
             pinnedHead.relocate(x - 75, 8);
             pinned.put(lane, pinnedHead);
@@ -247,6 +320,7 @@ final class SequenceDiagram extends BorderPane {
 
         List<Activation> layers = layout.activations().stream()
             .sorted(Comparator.comparingInt(Activation::slot)).toList();
+        Rectangle newActivation = null;
         for (Activation activation : layers) {
             double x = offset(activation.lane(), activation.slot());
             Message call = rendered.get(activation.row());
@@ -257,6 +331,7 @@ final class SequenceDiagram extends BorderPane {
             bar.setStroke(CALL);
             if (activation.endRow() < 0) bar.getStrokeDashArray().setAll(4.0, 3.0);
             marks.getChildren().add(bar);
+            if (call == animated) newActivation = bar;
         }
 
         Set<Long> retained = new HashSet<>();
@@ -274,7 +349,8 @@ final class SequenceDiagram extends BorderPane {
             boolean self = message.from().equals(message.to());
             boolean birth = message.type() == Type.CREATE && Double.valueOf(y).equals(births.get(message.to()));
             Color color = messageColor(message.type());
-            drawArrow(from, to, y, self, birth, placement, message.type(), color);
+            SequenceArrow arrow = arrow(from, to, y, self, birth, placement, message.type(), color);
+            marks.getChildren().add(arrow);
 
             double labelEnd = birth ? to + (to > from ? -75 : 75) : to;
             double labelX = self ? Math.max(from, to) + 5 : Math.min(from, labelEnd) + 6;
@@ -290,11 +366,16 @@ final class SequenceDiagram extends BorderPane {
             button.getTooltip().setText(description);
             button.setTextFill(color);
             button.resizeRelocate(labelX, y - 33, labelWidth, 30);
+            VBox head = null;
             if (birth) {
-                VBox head = participantHead(people.get(message.to()));
+                head = participantHead(people.get(message.to()));
                 head.relocate(columns.get(message.to()) - 75, y - 22);
                 marks.getChildren().add(head);
             }
+            if (message == animated) {
+                moving = new MovingMessage(arrow, bands.get(message.sequence()), newActivation, newLifeline, head);
+                moving.show(messageProgress);
+            } else arrow.setProgress(1);
         }
         buttons.entrySet().removeIf(entry -> {
             if (retained.contains(entry.getKey())) return false;
@@ -303,16 +384,15 @@ final class SequenceDiagram extends BorderPane {
         });
         updateBands();
         scroll.layout();
-        if (following) followLast();
-        else {
-            if (!previous.isEmpty() && !rendered.isEmpty()) {
-                // Preserve the first visible message if old rows have been trimmed.
-                int oldIndex = Math.min(previous.size() - 1, (int) (oldY / ROW));
-                int newIndex = rendered.indexOf(previous.get(oldIndex));
-                if (newIndex >= 0) oldY += (newIndex - oldIndex) * ROW;
-            }
-            setOffsets(oldX, oldY);
+        if (!previous.isEmpty() && !rendered.isEmpty()) {
+            // Preserve the first visible message if old rows have been trimmed.
+            int oldIndex = Math.min(previous.size() - 1, (int) (oldY / ROW));
+            int newIndex = rendered.indexOf(previous.get(oldIndex));
+            if (newIndex >= 0) oldY += (newIndex - oldIndex) * ROW;
         }
+        // ScrollPane uses relative offsets, which would otherwise jump as the chart grows.
+        setOffsets(oldX, oldY);
+        if (following) followLast(false);
     }
 
     private static double rowY(int row) { return TOP + 36 + ROW * row; }
@@ -321,39 +401,18 @@ final class SequenceDiagram extends BorderPane {
         return columns.get(lane) + (slot < 0 ? 0 : slot * 7);
     }
 
-    private void drawArrow(double from, double to, double y, boolean self, boolean birth,
-                           Placement placement, Type type, Color color) {
+    private static SequenceArrow arrow(double from, double to, double y, boolean self, boolean birth,
+                                       Placement placement, Type type, Color color) {
         boolean dashed = type != Type.CALL;
-        boolean right = to > from;
-        double direction = right ? 1 : -1;
+        double direction = to > from ? 1 : -1;
         double start = from + (placement.fromSlot() < 0 ? 0 : 5 * direction);
         double end = to - (birth ? 75 : placement.toSlot() < 0 ? 0 : 5) * direction;
         if (self) {
             double elbow = Math.max(from, to) + 49;
-            Polyline loop = new Polyline(from + 5, y, elbow, y, elbow, y + 13, to + 5, y + 13);
-            loop.setStroke(color);
-            loop.setStrokeWidth(1.7);
-            if (dashed) loop.getStrokeDashArray().setAll(5.0, 4.0);
-            marks.getChildren().add(loop);
-            end = to + 5;
-            y += 13;
-            direction = -1;
-        } else {
-            Line shaft = line(start, y, end, y, color, dashed);
-            shaft.setStrokeWidth(1.7);
-            marks.getChildren().add(shaft);
+            return new SequenceArrow(List.of(new Point2D(from + 5, y), new Point2D(elbow, y),
+                new Point2D(elbow, y + 13), new Point2D(to + 5, y + 13)), color, dashed);
         }
-        double back = end - 8 * direction;
-        if (dashed) {
-            Polyline tip = new Polyline(back, y - 4, end, y, back, y + 4);
-            tip.setStroke(color);
-            tip.setStrokeWidth(1.7);
-            marks.getChildren().add(tip);
-        } else {
-            Polygon tip = new Polygon(end, y, back, y - 4.5, back, y + 4.5);
-            tip.setFill(color);
-            marks.getChildren().add(tip);
-        }
+        return new SequenceArrow(List.of(new Point2D(start, y), new Point2D(end, y)), color, dashed);
     }
 
     private void addGap(String text, double y, double width) {
@@ -454,7 +513,7 @@ final class SequenceDiagram extends BorderPane {
         button.focusedProperty().addListener((obs, previous, focused) -> {
             if (focused && shown) {
                 stopFollowing();
-                ensureVisible(message, true);
+                ensureVisible(message, true, true);
             }
         });
         button.setOnKeyPressed(event -> {
@@ -495,11 +554,11 @@ final class SequenceDiagram extends BorderPane {
         }
     }
 
-    private void followLast() {
-        if (!rendered.isEmpty()) ensureVisible(rendered.getLast(), false);
+    private void followLast(boolean immediate) {
+        if (!rendered.isEmpty()) ensureVisible(rendered.getLast(), false, immediate);
     }
 
-    private void ensureVisible(Message message, boolean focused) {
+    private void ensureVisible(Message message, boolean focused, boolean immediate) {
         Button button = buttons.get(message.sequence());
         if (button == null) return;
         double x = horizontalOffset(), y = verticalOffset();
@@ -526,7 +585,12 @@ final class SequenceDiagram extends BorderPane {
         if (right > x + w) x = right - w;
         if (button.getLayoutY() < y) y = button.getLayoutY() - 8;
         if (button.getLayoutY() + ROW + 8 > y + h) y = button.getLayoutY() + ROW + 8 - h;
-        setOffsets(x, y);
+        if (immediate || !animations) {
+            scrollTarget = null;
+            setOffsets(x, y);
+        } else {
+            scrollTarget = new Point2D(Math.clamp(x, 0, horizontalRange()), Math.clamp(y, 0, verticalRange()));
+        }
     }
 
     private double horizontalRange() { return Math.max(0, chart.getWidth() - scroll.getViewportBounds().getWidth()); }

@@ -46,7 +46,9 @@ Das zweite Beispiel im Repository ist [Verleih](examples/Verleih).
 2. Wechsle zu **Sequenz**. Lies den Ablauf von oben nach unten. Durchgezogene Pfeile führen zu den Empfängern. Gestrichelte Pfeile mit `0`, `30`, `50`, `60` und `60` zeigen die Rückgaben. Die Balken reichen vom Aufruf bis zur Rückkehr.
 3. Wähle eine Nachricht aus und öffne bei Bedarf **Code → Codezeile der Auswahl zeigen**. Mit **Live** springst du wieder zur neuesten Nachricht. **Werte** blendet Parameter und Rückgabewerte ein oder aus. Die **Legende** erklärt die Zeichen der aktuellen Ansicht.
 
-Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachrichten. Die Papierkorb-Schaltfläche in **Sequenz** startet mit leerem Verlauf. Eine neu gestartete Projekt-VM oder ein neuer Klassenlader beim Kompilieren beginnt ebenfalls einen neuen Verlauf. Bei **Originaltempo** im laufenden Betrieb werden nur Objektzustände übertragen. Nach dem Wechsel in ein langsameres Tempo oder in die Pause markiert das Diagramm die unterbrochene Aufzeichnung.
+Die Nachrichten wandern zum Empfänger. **Live** führt den Ausschnitt weich nach. **Pause** hält die Bewegung an, und **F8** führt sie schrittweise fort. Über **Sequenzoptionen → Animationen** kannst du neue Nachrichten sofort vollständig anzeigen lassen.
+
+Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachrichten. Mit **Sequenzoptionen → Verlauf leeren** beginnst du eine neue Aufzeichnung. Eine neu gestartete Projekt-VM oder ein neuer Klassenlader beim Kompilieren beginnt ebenfalls einen neuen Verlauf. Bei **Originaltempo** im laufenden Betrieb werden nur Objektzustände übertragen. Nach dem Wechsel in ein langsameres Tempo oder in die Pause markiert das Diagramm die unterbrochene Aufzeichnung.
 
 ### Darstellung
 
