@@ -31,6 +31,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Line;
 import javafx.scene.shape.Rectangle;
+import javafx.scene.transform.Scale;
 import javafx.util.Duration;
 
 import java.util.ArrayList;
@@ -44,6 +45,7 @@ import java.util.Set;
 final class SequenceDiagram extends BorderPane {
     private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62, ACTIVATION_TAIL = 28;
     private static final double CARD_WIDTH = 150, CARD_HEIGHT = 44, CARD_HALF_WITH_MARGIN = CARD_WIDTH / 2 + 8;
+    private static final double MIN_ZOOM = .5, MAX_ZOOM = 2;
     private static final Color LINE = Color.web("#85858B"),
         CALL = Color.web("#0066D6"), RETURN = Color.web("#237344"), CREATE = Color.web("#6444A1"),
         THROW = Color.web("#B8261D"), SELECTED = Color.web("#DCEEFF");
@@ -52,7 +54,10 @@ final class SequenceDiagram extends BorderPane {
     private final Group headers = new Group();
     private final Pane header = new Pane(headers);
     private final Pane chart = new Pane(marks);
-    private final ScrollPane scroll = new ScrollPane(chart);
+    // ScrollPane sizes its content from layout bounds. The wrapper includes the chart transform in those bounds.
+    private final ScrollPane scroll = new ScrollPane(new Group(chart));
+    private final Scale chartScale = new Scale();
+    private final Scale headerScale = new Scale();
     private final Label empty = new Label();
     private final Label notice = new Label("Originaltempo · Aufzeichnung pausiert");
     private final Map<Long, Button> buttons = new HashMap<>();
@@ -67,6 +72,7 @@ final class SequenceDiagram extends BorderPane {
     private boolean shown, connected, originalTempo, followQueued, values = true, following = true;
     private boolean animations = true;
     private boolean playing = true;
+    private double zoom = 1;
     private long animatedSequence = -1;
     private double messageProgress = 1;
     private MovingMessage moving;
@@ -95,6 +101,8 @@ final class SequenceDiagram extends BorderPane {
         getStyleClass().add("sequence-diagram");
         scroll.setAccessibleText("Sequenzdiagramm");
         scroll.setPannable(true);
+        chart.getTransforms().add(chartScale);
+        headers.getTransforms().add(headerScale);
         marks.setManaged(false);
         marks.setMouseTransparent(true);
         header.getStyleClass().add("sequence-header");
@@ -127,7 +135,13 @@ final class SequenceDiagram extends BorderPane {
             if (previous.getWidth() != current.getWidth() || previous.getHeight() != current.getHeight())
                 queueFollow();
         });
-        scroll.addEventFilter(ScrollEvent.SCROLL, event -> stopFollowing());
+        scroll.addEventFilter(ScrollEvent.SCROLL, event -> {
+            if (event.isShortcutDown() && event.getDeltaY() != 0 && !history.isEmpty()) {
+                var anchor = scroll.sceneToLocal(event.getSceneX(), event.getSceneY());
+                setZoom(zoom * Math.pow(1.2, event.getDeltaY() / 40), anchor.getX(), anchor.getY());
+                event.consume();
+            } else if (!event.isShortcutDown()) stopFollowing();
+        });
         scroll.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
             for (var node = event.getPickResult().getIntersectedNode(); node != null; node = node.getParent()) {
                 if (node instanceof ScrollBar) stopFollowing();
@@ -147,6 +161,38 @@ final class SequenceDiagram extends BorderPane {
     void onReview(Runnable action) { onReview = action; }
     ReadOnlyObjectProperty<SourcePosition> reviewedSourceProperty() { return reviewedSource.getReadOnlyProperty(); }
     ReadOnlyBooleanProperty emptyProperty() { return noMessages.getReadOnlyProperty(); }
+    int zoomPercent() { return (int) Math.round(100 * zoom); }
+
+    void zoom(double factor) {
+        var viewport = scroll.getViewportBounds();
+        setZoom(zoom * factor, viewport.getWidth() / 2, viewport.getHeight() / 2);
+    }
+
+    void fitWidth() {
+        double width = chart.getWidth();
+        if (width <= 0) return;
+        setZoom(scroll.getViewportBounds().getWidth() / width, 0, 0);
+        // Fitting can make a vertical scrollbar appear. Account for the new usable width.
+        if (width - viewportWidth() > .5) setZoom(scroll.getViewportBounds().getWidth() / width, 0, 0);
+    }
+
+    private void setZoom(double value, double anchorX, double anchorY) {
+        double next = Math.clamp(value, MIN_ZOOM, MAX_ZOOM);
+        if (next == zoom || history.isEmpty()) return;
+        double x = horizontalOffset() + anchorX / zoom - anchorX / next;
+        double y = verticalOffset() + anchorY / zoom - anchorY / next;
+        zoom = next;
+        chartScale.setX(zoom);
+        chartScale.setY(zoom);
+        headerScale.setX(zoom);
+        headerScale.setY(zoom);
+        header.setMinHeight(HEADER * zoom);
+        header.setPrefHeight(HEADER * zoom);
+        header.setMaxHeight(HEADER * zoom);
+        layout();
+        if (following) followLast(true);
+        else setOffsets(x, y);
+    }
 
     void setShown(boolean value) {
         shown = value;
@@ -638,8 +684,8 @@ final class SequenceDiagram extends BorderPane {
         setOffsets(x, y);
     }
 
-    private double viewportWidth() { return scroll.getViewportBounds().getWidth(); }
-    private double viewportHeight() { return scroll.getViewportBounds().getHeight(); }
+    private double viewportWidth() { return scroll.getViewportBounds().getWidth() / zoom; }
+    private double viewportHeight() { return scroll.getViewportBounds().getHeight() / zoom; }
     private double horizontalRange() { return Math.max(0, chart.getWidth() - viewportWidth()); }
     private double verticalRange() { return Math.max(0, chart.getHeight() - viewportHeight()); }
     private double horizontalOffset() { return scroll.getHvalue() * horizontalRange(); }
@@ -652,7 +698,7 @@ final class SequenceDiagram extends BorderPane {
     }
 
     private void syncHeader() {
-        headers.setTranslateX(-horizontalOffset());
+        headers.setTranslateX(-horizontalOffset() * zoom);
         double y = verticalOffset();
         pinned.forEach((lane, head) -> head.setVisible(!births.containsKey(lane) || births.get(lane) - CARD_HEIGHT / 2 < y));
     }

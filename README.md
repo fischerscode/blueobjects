@@ -48,6 +48,8 @@ Das zweite Beispiel im Repository ist [Verleih](examples/Verleih).
 
 Die Nachrichten wandern zum Empfänger. Beim Eintreffen wächst der Aktivierungsbalken. Äußere Balken wachsen bei verschachtelten Aufrufen mit, bis ihre eigene Methode zurückkehrt. **Live** führt den Ausschnitt weich nach. **Pause** hält die Bewegung an, und **F8** führt sie schrittweise fort. Über **Sequenzoptionen → Animationen** kannst du neue Nachrichten und Balken sofort vollständig anzeigen lassen.
 
+Mit **−**, **+** oder **Strg + Mausrad** (**⌘ + Mausrad** auf macOS) änderst du die Größe des Sequenzdiagramms. Die Prozent-Schaltfläche passt es an die Fensterbreite an. **Live** hält den Ausschnitt am unteren Rand und führt horizontal zur Karte des Empfängers.
+
 Bei einer beobachteten Garbage Collection endet die Lebenslinie des freigegebenen Objekts mit einem Kreuz. Mit **Sequenzoptionen → Garbage Collection anstoßen** kannst du die JVM um eine Speicherbereinigung bitten. Der Zeitpunkt der tatsächlichen Freigabe hängt von der JVM ab.
 
 Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachrichten. Mit **Sequenzoptionen → Verlauf leeren** beginnst du eine neue Aufzeichnung. Eine neu gestartete Projekt-VM oder ein neuer Klassenlader beim Kompilieren beginnt ebenfalls einen neuen Verlauf. Bei **Originaltempo** im laufenden Betrieb werden nur Objektzustände übertragen. Nach dem Wechsel in ein langsameres Tempo oder in die Pause markiert das Diagramm die unterbrochene Aufzeichnung.

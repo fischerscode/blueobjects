@@ -66,6 +66,7 @@ final class DiagramWindow implements TraceClient.Listener {
     private double animationProgress = 1;
     private boolean completingPausedFrame;
     private boolean reviewingSource;
+    private boolean showingSequence;
     private long lastPulse;
 
     private final AnimationTimer timer = new AnimationTimer() {
@@ -77,7 +78,7 @@ final class DiagramWindow implements TraceClient.Listener {
                 animationProgress = Math.min(1,animationProgress + elapsed*1000/animation.duration());
             diagram.pulse(elapsed,playing,animationProgress);
             sequence.pulse(elapsed, playing, animationProgress);
-            int zoom = diagram.zoomPercent();
+            int zoom = showingSequence ? sequence.zoomPercent() : diagram.zoomPercent();
             String percent = zoom + " %";
             if (!fit.getText().equals(percent)) fit.setText(percent);
             if (animation != null && animationProgress >= 1) {
@@ -179,8 +180,11 @@ final class DiagramWindow implements TraceClient.Listener {
         fit.setMinWidth(91);
         tooltip(fit,"Alle Objekte einpassen");
         fit.setOnAction(event -> {
-            follow.setSelected(false);
-            diagram.fitAll();
+            if (showingSequence) sequence.fitWidth();
+            else {
+                follow.setSelected(false);
+                diagram.fitAll();
+            }
         });
 
         ToggleButton legendButton = new ToggleButton("Legende",icon(INFO));
@@ -195,6 +199,10 @@ final class DiagramWindow implements TraceClient.Listener {
         ToggleButton objectsView = viewButton("Objekte", OBJECTS, "Objektdiagramm anzeigen", views);
         ToggleButton sequenceView = viewButton("Sequenz", SEQUENCE, "Sequenzdiagramm anzeigen", views);
         views.selectToggle(objectsView);
+        var emptySequence = sequenceView.selectedProperty().and(sequence.emptyProperty());
+        zoomOut.disableProperty().bind(emptySequence);
+        zoomIn.disableProperty().bind(emptySequence);
+        fit.disableProperty().bind(emptySequence);
         ToggleButton sequenceValues = new ToggleButton("Werte", icon(VALUES));
         sequenceValues.getStyleClass().add("tool-button");
         sequenceValues.setSelected(true);
@@ -239,7 +247,7 @@ final class DiagramWindow implements TraceClient.Listener {
         HBox objectTools = group(arrange,gc);
         HBox sequenceTools = group(sequenceValues,live,sequenceOptions);
         HBox tools = sourceHighlighter == null ? group(legendButton,status) : group(code,legendButton,status);
-        for (HBox box : new HBox[]{overlays,navigation,objectTools,sequenceTools}) {
+        for (HBox box : new HBox[]{overlays,objectTools,sequenceTools}) {
             box.managedProperty().bind(box.visibleProperty());
         }
         sequenceTools.setVisible(false);
@@ -261,9 +269,12 @@ final class DiagramWindow implements TraceClient.Listener {
         root.setTop(header);
         root.setCenter(viewport);
         sequenceView.selectedProperty().addListener((obs, before, selected) -> {
+            showingSequence = selected;
             if (reviewingSource && !selected) restoreCurrentSource();
             overlays.setVisible(!selected);
-            navigation.setVisible(!selected);
+            String fitAction = selected ? "Sequenzbreite einpassen" : "Alle Objekte einpassen";
+            fit.getTooltip().setText(fitAction);
+            fit.setAccessibleText(fitAction);
             objectTools.setVisible(!selected);
             sequenceTools.setVisible(selected);
             revealReviewedSource.setVisible(selected);
@@ -372,7 +383,10 @@ final class DiagramWindow implements TraceClient.Listener {
         Button button = new Button("",icon(path));
         button.getStyleClass().add("tool-button");
         tooltip(button,title);
-        button.setOnAction(event -> diagram.zoom(factor));
+        button.setOnAction(event -> {
+            if (showingSequence) sequence.zoom(factor);
+            else diagram.zoom(factor);
+        });
         return button;
     }
 
