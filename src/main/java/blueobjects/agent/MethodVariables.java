@@ -5,7 +5,7 @@ import org.objectweb.asm.commons.CodeSizeEvaluator;
 import java.util.*;
 
 /** Source names and lexical lifetimes from the method's debug information. */
-record MethodVariables(List<String> parameterNames, List<Slot> slots, int firstLine) {
+record MethodVariables(List<String> parameterNames, List<Slot> slots, int firstLine, Set<Integer> frameOffsets) {
     record Slot(int index, String name, boolean parameter, int start, int end) {
         boolean visibleAt(int position) { return start <= position && position < end; }
     }
@@ -35,6 +35,7 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots, int firstL
                 var position = new Position();
                 position.forwardTo(new MethodVisitor(Opcodes.ASM9) {
                     final Map<Label, Integer> labels = new IdentityHashMap<>();
+                    final Set<Integer> frameOffsets = new HashSet<>();
                     final List<Slot> slots = new ArrayList<>();
                     int parameter;
                     int firstLine;
@@ -46,6 +47,10 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots, int firstL
 
                     @Override public void visitLabel(Label label) {
                         labels.put(label, position.getMinSize());
+                    }
+
+                    @Override public void visitFrame(int type, int locals, Object[] local, int size, Object[] stack) {
+                        frameOffsets.add(position.getMinSize());
                     }
 
                     @Override public void visitLineNumber(int line, Label start) {
@@ -75,7 +80,7 @@ record MethodVariables(List<String> parameterNames, List<Slot> slots, int firstL
                                 slots.add(new Slot(parameterSlots[i], names[i], true, -1, Integer.MAX_VALUE));
                             }
                         }
-                        methods.put(name + descriptor, new MethodVariables(List.of(names), List.copyOf(slots), firstLine));
+                        methods.put(name + descriptor, new MethodVariables(List.of(names), List.copyOf(slots), firstLine, Set.copyOf(frameOffsets)));
                     }
                 });
                 return position;

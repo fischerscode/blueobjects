@@ -139,12 +139,12 @@ public final class RuntimeTrace {
         }
     }
 
-    public static void exitThrown(Throwable thrown) {
+    public static void exitThrown(Throwable thrown, int line) {
         RuntimeTrace runtime = instance;
         if (runtime != null) {
             try {
                 String type = thrown.getClass().getName();
-                runtime.exitMethod(null, null, 0, type.substring(type.lastIndexOf('.') + 1));
+                runtime.exitMethod(null, null, line, type.substring(type.lastIndexOf('.') + 1));
             } catch (RuntimeException | LinkageError ignored) {}
         }
     }

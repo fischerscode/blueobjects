@@ -19,7 +19,7 @@ final class ProjectTransformer implements ClassFileTransformer {
     private static final Method ENTER = new Method("enter", "(Ljava/lang/Class;Ljava/lang/Object;Ljava/lang/String;[Ljava/lang/Object;Ljava/lang/String;ILjava/lang/String;I)V");
     private static final Method LOCALS = new Method("locals", "([Ljava/lang/Object;Ljava/lang/String;I)V");
     private static final Method EXIT = new Method("exit", "(I)V");
-    private static final Method EXIT_THROWN = new Method("exitThrown", "(Ljava/lang/Throwable;)V");
+    private static final Method EXIT_THROWN = new Method("exitThrown", "(Ljava/lang/Throwable;I)V");
     private static final Method EXIT_VALUE = new Method("exitValue", "(Ljava/lang/Object;ZI)V");
     private static final Method NEW_RESULT = new Method("newResult", "(Ljava/lang/Object;)V");
     private static final Method DISCARD_RESULT = new Method("discardResult", "(Ljava/lang/Object;)V");
@@ -63,7 +63,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                 return instrumentShellResults(reader, name);
             var variables = MethodVariables.read(reader);
             var referenceReads = ReferenceReads.read(reader);
-            // Preserve existing stack-map frames. The new exception handler uses no locals.
+            // AdviceAdapter remaps existing frames to include the current source line.
             ClassWriter writer = new ClassWriter(reader, ClassWriter.COMPUTE_MAXS);
             reader.accept(new ClassVisitor(Opcodes.ASM9, writer) {
                 private String sourceFile = "";
@@ -90,11 +90,30 @@ final class ProjectTransformer implements ClassFileTransformer {
                     AdviceAdapter advice = new AdviceAdapter(Opcodes.ASM9, mv, access, method, descriptor) {
                         private final Label start = new Label(), end = new Label(), handler = new Label();
                         private boolean entered;
-                        private int sourceLine;
+                        private int sourceLine, lineLocal;
+                        private boolean pendingLine;
 
                         @Override public void visitLineNumber(int line, Label at) {
                             sourceLine = line;
                             super.visitLineNumber(line, at);
+                            if (!entered) return;
+                            // ASM delivers the line before the stack-map frame at a branch target.
+                            // The frame must precede any injected instructions at that label.
+                            pendingLine = methodVariables.frameOffsets().contains(position.getMinSize());
+                            if (!pendingLine) storeLine();
+                        }
+
+                        @Override public void visitFrame(int type, int locals, Object[] local, int size, Object[] stack) {
+                            super.visitFrame(type, locals, local, size, stack);
+                            if (pendingLine) {
+                                pendingLine = false;
+                                storeLine();
+                            }
+                        }
+
+                        private void storeLine() {
+                            push(sourceLine != 0 ? sourceLine : methodVariables.firstLine());
+                            storeLocal(lineLocal, Type.INT_TYPE);
                         }
 
                         @Override protected void onMethodEnter() {
@@ -126,6 +145,8 @@ final class ProjectTransformer implements ClassFileTransformer {
                             push(sourceFile);
                             push(sourceLine != 0 ? sourceLine : methodVariables.firstLine());
                             invokeStatic(TRACE, ENTER);
+                            lineLocal = newLocal(Type.INT_TYPE);
+                            storeLine();
                             mark(start);
                             entered = true;
                         }
@@ -271,6 +292,7 @@ final class ProjectTransformer implements ClassFileTransformer {
                                 visitFrame(F_NEW, 0, new Object[0], 1,
                                     new Object[]{"java/lang/Throwable"});
                                 dup();
+                                loadLocal(lineLocal, Type.INT_TYPE);
                                 invokeStatic(TRACE, EXIT_THROWN);
                                 mv.visitInsn(ATHROW);
                             }

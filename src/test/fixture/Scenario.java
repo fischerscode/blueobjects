@@ -34,8 +34,15 @@ public class Scenario {
             if (value == this || number != 4) throw new AssertionError("Arguments changed");
         }
         int read() { return number; }
-        void fail() { throw new IllegalStateException("expected"); }
-        void implicitFailure() { int zero = 0; int result = 42 / zero; }
+        void fail() {
+            IllegalStateException failure = new IllegalStateException("expected");
+            throw failure;
+        }
+        void implicitFailure() {
+            int zero = 0;
+            if (number < 0) return;
+            int result = 42 / zero;
+        }
         @Override public boolean equals(Object other) { return other instanceof Counter; }
         @Override public int hashCode() { return 1; }
     }

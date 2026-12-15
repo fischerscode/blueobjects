@@ -91,9 +91,11 @@ public class AgentIntegrationTest {
                 }
                 if (f.kind() == Kind.EXIT && f.from() == b.id() && f.to() == a.id()) back = true;
                 if (f.kind() == Kind.EXIT && f.method().endsWith(".fail()"))
-                    exceptionExit = f.exception().equals("IllegalStateException") && f.transfer().isEmpty();
+                    exceptionExit = f.exception().equals("IllegalStateException") && f.transfer().isEmpty()
+                        && sourceLine("throw failure;").equals(f.source());
                 if (f.kind() == Kind.EXIT && f.method().endsWith(".implicitFailure()"))
-                    implicitExit = f.exception().equals("ArithmeticException") && f.transfer().isEmpty();
+                    implicitExit = f.exception().equals("ArithmeticException") && f.transfer().isEmpty()
+                        && sourceLine("int result = 42 / zero;").equals(f.source());
                 if (f.kind() == Kind.EXIT && f.method().endsWith(".forward()"))
                     check(f.exception().isEmpty(), "A caught exception must not label a successful return");
                 seq = f.sequence(); control(session, seq, 180, "", stepping);
