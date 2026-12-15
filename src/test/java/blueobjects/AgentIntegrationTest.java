@@ -184,7 +184,8 @@ public class AgentIntegrationTest {
             control(session, released.sequence(), 0, gcToken);
             Frame gc = await(session, released.sequence());
             for (int attempt=0; attempt<30 && (!gc.gcCompleted().equals(gcToken)
-                || gc.nodes().stream().anyMatch(n -> n.id()==collectible)); attempt++) {
+                || gc.nodes().stream().anyMatch(n -> n.id()==collectible)
+                || !gc.reclaimed().contains(collectible)); attempt++) {
                 control(session,gc.sequence(),0,gcToken);
                 gc=await(session,gc.sequence());
             }
