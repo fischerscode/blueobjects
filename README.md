@@ -1,19 +1,29 @@
 # BlueObjects
 
-BlueObjects zeigt Java-Ausführungen live in BlueJ. **Objekte** zeigt die Objekte und ihre Referenzen. **Sequenz** zeigt, wer wen aufruft und welche Werte zurückkommen. Du kannst in beiden Ansichten die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
+BlueObjects zeigt live in BlueJ, wie Java-Objekte zusammenarbeiten.
 
-![Objektdiagramm einer verketteten Liste in BlueObjects mit Werkzeugleiste für beide Ansichten](docs/media/objektdiagramm.png)
+<table>
+  <thead>
+    <tr>
+      <th scope="col" align="left" width="50%">Objektdiagramm</th>
+      <th scope="col" align="left" width="50%">Sequenzdiagramm</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td><a href="docs/media/methodenfluss.gif"><img src="docs/media/methodenfluss.gif" width="100%" alt="Im animierten Objektdiagramm wandern Aufrufe entlang der Referenzen durch die verkettete Liste."></a></td>
+      <td><a href="docs/media/aufrufsequenz.gif"><img src="docs/media/aufrufsequenz.gif" width="100%" alt="Im animierten Sequenzdiagramm wachsen Aktivierungsbalken und Rückgabewerte erscheinen an den Pfeilen."></a></td>
+    </tr>
+    <tr>
+      <td>Welche Objekte sind verbunden und über welche Referenz läuft der Aufruf?</td>
+      <td>Wer ruft wen auf und welche Werte kommen zurück?</td>
+    </tr>
+  </tbody>
+</table>
+
+Beide Ansichten zeigen den Aufruf `summe()` aus der Beispielliste. Du kannst die Ausführung verlangsamen, pausieren und mit **F8** schrittweise verfolgen. Ein Klick auf eine Vorschau öffnet sie in voller Größe.
 
 ## Kurze Vorführungen
-
-<details>
-<summary>Objektdiagramm · Aufrufe und Rückgabewerte</summary>
-
-`summe()` wandert über die Referenzen durch die Liste. Die Rückgaben `0`, `30`, `50`, `60` und `60` laufen zu den jeweiligen Aufrufern zurück.
-
-![Blaue Aufrufpunkte laufen durch die verketteten Objektkarten. Grüne Punkte tragen die Zwischensummen zurück.](docs/media/methodenfluss.gif)
-
-</details>
 
 <details>
 <summary>Sequenzdiagramm · Umschalten, pausieren und weitersteppen</summary>
