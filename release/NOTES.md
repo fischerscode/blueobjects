@@ -1,16 +1,18 @@
-BlueObjects zeigt Java-Objekte und ihre Referenzen live in BlueJ. Ein wandernder Punkt zeigt, über welche Referenz ein Methodenaufruf läuft. Für Unterrichtsdemonstrationen kannst du die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
+BlueObjects 1.2.0 bringt ein animiertes **Sequenzdiagramm** neben das Live-Objektdiagramm. Beide Ansichten zeigen dieselbe Java-Ausführung.
 
-## Installation
+## Neu in 1.2.0
 
-1. **blueobjects.jar** herunterladen und BlueJ 6.0.1 schließen.
-2. Die Datei in den persönlichen Erweiterungsordner kopieren. Lege den Ordner bei Bedarf an.
+- **Sequenzdiagramm.** Aufrufe und Rückgaben laufen entlang der Pfeile. Aktivierungsbalken wachsen mit der Ausführung und zeigen verschachtelte Aufrufe. Bei einer beobachteten Garbage Collection endet die Lebenslinie des freigegebenen Objekts mit einem Kreuz.
+- **Navigation.** Der Sequenzverlauf bleibt beim Ansichtswechsel erhalten. **Folgen** hält die aktuelle Nachricht und die Empfängerkarte im Bild. Mit dem Zoom kannst du Details lesen oder mehr Lebenslinien gleichzeitig betrachten.
+- **Werkzeuge.** Tempo, **Pause**, **F8**, **Werte** und die Legende funktionieren in beiden Ansichten. Im Objektdiagramm schaltet **Methoden** die Methodenzeilen direkt ein oder aus. Im Sequenzverlauf kannst du eine Nachricht auswählen und ihre Codezeile in BlueJ öffnen.
+
+## Installieren und ausprobieren
+
+1. **blueobjects.jar** aus diesem Release herunterladen und BlueJ 6.0.1 vollständig schließen.
+2. Die bisherige JAR im persönlichen Erweiterungsordner ersetzen.
    - Windows `%USERPROFILE%\bluej\extensions2`
    - Linux `~/.bluej/extensions2/`
    - macOS `~/Library/Preferences/org.bluej/extensions2/`
-3. BlueJ öffnen und im Projekt **Werkzeuge → Live-Objektdiagramm** wählen.
+3. Ein Projekt öffnen und **Werkzeuge → Live-Diagramme** wählen. Im Listenbeispiel lässt sich mit `summe()` der Wechsel zwischen **Objekte** und **Sequenz** ausprobieren.
 
-## Ausprobieren
-
-Öffne in BlueJ ein vorhandenes Projekt, erzeuge ein Objekt und rufe eine Methode auf. Für eine Unterrichtsvorführung liegt im Repository unter `examples/Liste` ein Beispiel für Aufrufe über ein Attribut und eine lokale Variable.
-
-Die Legende erklärt die Symbolik. Im Menü **Code** kannst du die aktuelle Quellzeile einmalig öffnen oder den Editor während der Vorführung automatisch nachführen lassen.
+[Vorführung mit GIFs und Beispielen](https://github.com/fischerscode/blueobjects/blob/v1.2.0/README.md)
