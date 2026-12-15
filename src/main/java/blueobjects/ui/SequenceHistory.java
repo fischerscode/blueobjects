@@ -35,9 +35,9 @@ final class SequenceHistory {
 
         String label(boolean values) {
             return switch (type) {
-                case CALL -> invocation(MethodNames.display(method), values);
+                case CALL -> invocation(MethodNames.display(method), values, false);
                 case CREATE -> "«erzeugen»";
-                case RETURN -> values && !transfer.isEmpty() ? transfer.values().getFirst().text() : "Rückkehr";
+                case RETURN -> values && !transfer.isEmpty() ? transfer.values().getFirst().text() : "";
                 case RESULT -> "Objektreferenz";
                 case THROW -> exception.replace('$', '.');
                 case GAP -> "Aufzeichnung unterbrochen";
@@ -45,14 +45,18 @@ final class SequenceHistory {
             };
         }
 
-        String constructor(boolean values) {
-            return invocation(simple(owner(method))
-                + MethodNames.display(method).substring("<init>".length()), values);
+        String callDetails(boolean values) {
+            return invocation(MethodNames.display(method), values, true);
         }
 
-        private String invocation(String signature, boolean values) {
+        String constructor(boolean values) {
+            return invocation(simple(owner(method))
+                + MethodNames.display(method).substring("<init>".length()), values, true);
+        }
+
+        private String invocation(String signature, boolean values, boolean parameterNames) {
             if (!values || transfer.isEmpty()) return signature;
-            String arguments = transfer.values().stream().map(v -> v.parameter() + " = " + v.text())
+            String arguments = transfer.values().stream().map(v -> parameterNames ? v.parameter() + " = " + v.text() : v.text())
                 .collect(Collectors.joining(", "));
             if (transfer.omitted() > 0) arguments += ", …";
             return signature.substring(0, signature.indexOf('(') + 1) + arguments + ")";

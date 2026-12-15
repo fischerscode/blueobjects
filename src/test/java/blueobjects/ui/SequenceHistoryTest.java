@@ -61,9 +61,19 @@ public class SequenceHistoryTest {
         check(messages.get(1).from().equals(messages.getFirst().to()) && messages.get(1).to().equals(messages.getFirst().from()),
             "The completed new expression points back to its creator");
         check(messages.get(2).label(false).equals("verbinde(Knoten)")
-            && messages.get(2).label(true).equals("verbinde(ziel = knoten2, …)"), "Value disclosure");
+            && messages.get(2).label(true).equals("verbinde(knoten2, …)")
+            && messages.get(2).callDetails(true).equals("verbinde(ziel = knoten2, …)"),
+            "Values use positional notation while details retain parameter names");
         check(messages.getLast().type() == Type.THROW && messages.getLast().label(true).equals("IllegalArgumentException"),
             "Exceptional unwinding is distinct from a normal return");
+
+        history.accept(frame(6, Kind.EXIT, 1, 0, 10, "Knoten.leeren()", "", nodes, Transfer.EMPTY, 1, ""));
+        check(history.messages().getLast().type() == Type.RETURN && history.messages().getLast().label(true).isEmpty(),
+            "A void method keeps its dashed return arrow without a label");
+        Transfer result = new Transfer(List.of(new TransferValue("", "60", 0)), 0);
+        history.accept(frame(7, Kind.EXIT, 1, 0, 10, SUM, "", nodes, result, 1, ""));
+        check(history.messages().getLast().label(true).equals("60") && history.messages().getLast().label(false).isEmpty(),
+            "A return value labels its arrow when values are shown");
     }
 
     private static void captureGapsAndResets() {

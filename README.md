@@ -43,7 +43,7 @@ Das zweite Beispiel im Repository ist [Verleih](examples/Verleih).
 ### Zwischen Objekten und Sequenz wechseln
 
 1. Erzeuge in BlueJ eine `Liste` und starte `summe()`. In **Objekte** kannst du verfolgen, über welches Attribut jeweils der nächste Knoten erreicht wird.
-2. Wechsle zu **Sequenz**. Lies den Ablauf von oben nach unten. Durchgezogene Pfeile führen zu den Empfängern. Gestrichelte Pfeile mit `0`, `30`, `50`, `60` und `60` zeigen die Rückgaben. Die Balken reichen vom Aufruf bis zur Rückkehr.
+2. Wechsle zu **Sequenz**. Lies den Ablauf von oben nach unten. Durchgezogene Pfeile führen zu den Empfängern, die übergebenen Werte stehen in der Klammer. Gestrichelte Pfeile mit `0`, `30`, `50`, `60` und `60` zeigen die Rückgaben. Rückkehrpfeile ohne Wert stehen ohne Beschriftung. Die Balken reichen vom Aufruf bis zur Rückkehr.
 3. Wähle eine Nachricht aus und öffne bei Bedarf **Code → Codezeile der Auswahl zeigen**. Mit **Live** springst du wieder zur neuesten Nachricht. **Werte** blendet Parameter und Rückgabewerte ein oder aus. Die **Legende** erklärt die Zeichen der aktuellen Ansicht.
 
 Die Nachrichten wandern zum Empfänger. Beim Eintreffen wächst der Aktivierungsbalken. Äußere Balken wachsen bei verschachtelten Aufrufen mit, bis ihre eigene Methode zurückkehrt. **Live** führt den Ausschnitt weich nach. **Pause** hält die Bewegung an, und **F8** führt sie schrittweise fort. Über **Sequenzoptionen → Animationen** kannst du neue Nachrichten und Balken sofort vollständig anzeigen lassen.

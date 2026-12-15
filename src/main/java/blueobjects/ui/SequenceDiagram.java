@@ -11,6 +11,7 @@ import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
+import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Point2D;
 import javafx.geometry.Pos;
@@ -46,6 +47,7 @@ final class SequenceDiagram extends BorderPane {
     private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62, ACTIVATION_TAIL = 28;
     private static final double CARD_WIDTH = 150, CARD_HEIGHT = 44, CARD_HALF_WITH_MARGIN = CARD_WIDTH / 2 + 8;
     private static final double MIN_ZOOM = .5, MAX_ZOOM = 2;
+    private static final PseudoClass UNLABELED_MESSAGE = PseudoClass.getPseudoClass("unlabeled");
     private static final Color LINE = Color.web("#85858B"),
         CALL = Color.web("#0066D6"), RETURN = Color.web("#237344"), CREATE = Color.web("#6444A1"),
         THROW = Color.web("#B8261D"), SELECTED = Color.web("#DCEEFF");
@@ -434,12 +436,15 @@ final class SequenceDiagram extends BorderPane {
                 labelWidth = 360;
             }
             Button button = buttons.computeIfAbsent(message.sequence(), key -> messageButton(message));
-            button.setText((message.type() == Type.THROW ? "! " : "") + message.label(values));
+            String label = (message.type() == Type.THROW ? "! " : "") + message.label(values);
+            button.setText(label);
+            button.pseudoClassStateChanged(UNLABELED_MESSAGE, label.isEmpty());
             String description = describe(message, people);
             button.setAccessibleText(description);
             button.getTooltip().setText(description);
             button.setTextFill(color);
-            button.resizeRelocate(labelX, y - 33, labelWidth, 30);
+            // An unlabelled return stays selectable at the height of its dashed arrow.
+            button.resizeRelocate(labelX, y - (label.isEmpty() ? 12 : 33), labelWidth, 30);
             VBox head = null;
             if (birth) {
                 head = participantHead(people.get(message.to()));
@@ -577,7 +582,7 @@ final class SequenceDiagram extends BorderPane {
 
     private String describe(Message message, Map<Lane, Participant> participants) {
         String description = switch (message.type()) {
-            case CALL -> "Aufruf " + message.label(values);
+            case CALL -> "Aufruf " + message.callDetails(values);
             case CREATE -> "Objekterzeugung, beobachteter Konstruktor " + message.constructor(values);
             case RETURN -> "Rückkehr aus " + MethodNames.display(message.method())
                 + (values && !message.transfer().isEmpty() ? ", Wert " + message.label(true) : "");

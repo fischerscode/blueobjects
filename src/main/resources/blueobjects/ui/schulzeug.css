@@ -117,6 +117,10 @@
 .sequence-message:hover {
     -fx-background-color: #EDF5FF;
 }
+.sequence-message:unlabeled:hover {
+    -fx-background-color: transparent;
+    -fx-border-color: #007AFF;
+}
 .sequence-message:focused {
     -fx-border-color: #007AFF;
     -fx-border-width: 2;
