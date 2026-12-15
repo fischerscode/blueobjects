@@ -29,6 +29,8 @@ import java.util.function.Consumer;
 final class DiagramWindow implements TraceClient.Listener {
     private static final int[] DELAYS = {2000, 1500, 750, 375, 180, 0};
     private static final String[] SPEEDS = {"0,375×", "0,5×", "1×", "2×", "4×", "Originaltempo"};
+    private static final String EYE = "M2 11 Q11 1 20 11 Q11 21 2 11 Z M14 11 A3 3 0 1 1 8 11 A3 3 0 1 1 14 11";
+    private static final String EYE_OFF = "M3 3 L19 19 M5 7 Q12 3 20 11 Q18 14 15 16 M3 8 L2 11 Q7 18 12 17";
     private static final String VALUES = "M3 5 H14 L20 11 L14 17 H3 Z M7 11 H10 M13 11 H16";
     private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
     private static final String PAUSE = "M8 4 V18 M15 4 V18";
@@ -77,13 +79,13 @@ final class DiagramWindow implements TraceClient.Listener {
             following.addListener((obs, previous, selected) -> updateFollowing.accept(selected));
         }
 
-        void bind(ToggleButton valuesButton, ToggleButton followButton) {
-            valuesButton.selectedProperty().bindBidirectional(values);
+        void bind(CheckMenuItem valuesOption, ToggleButton followButton) {
+            valuesOption.selectedProperty().bindBidirectional(values);
             followButton.selectedProperty().bindBidirectional(following);
         }
 
-        void unbind(ToggleButton valuesButton, ToggleButton followButton) {
-            valuesButton.selectedProperty().unbindBidirectional(values);
+        void unbind(CheckMenuItem valuesOption, ToggleButton followButton) {
+            valuesOption.selectedProperty().unbindBidirectional(values);
             followButton.selectedProperty().unbindBidirectional(following);
         }
     }
@@ -139,13 +141,21 @@ final class DiagramWindow implements TraceClient.Listener {
         speedText.setStyle("-fx-font-weight: 500; -fx-text-fill: #1D1D1F;");
         speedText.setMinWidth(65);
 
-        CheckMenuItem methods = new CheckMenuItem("Methoden anzeigen");
-        methods.setSelected(true);
-        methods.selectedProperty().addListener((obs, before, selected) -> diagram.setShowMethods(selected));
+        BooleanProperty showMethods = new SimpleBooleanProperty(true);
+        showMethods.addListener((obs, before, selected) -> diagram.setShowMethods(selected));
+        CheckMenuItem methodsOption = new CheckMenuItem("Methoden anzeigen");
+        methodsOption.selectedProperty().bindBidirectional(showMethods);
+        CheckMenuItem valuesOption = new CheckMenuItem("Werte anzeigen");
+        MenuButton visibility = new MenuButton("Sichtbarkeit", null, methodsOption, valuesOption);
+        visibility.getStyleClass().addAll("tool-button", "visibility-menu");
+        tooltip(visibility, "Sichtbarkeit einstellen");
 
-        ToggleButton values = new ToggleButton("Werte", icon(VALUES));
-        values.getStyleClass().add("tool-button");
-        tooltip(values, "Parameter und Rückgabewerte anzeigen");
+        ToggleButton visibilityQuick = new ToggleButton();
+        visibilityQuick.getStyleClass().addAll("tool-button", "visibility-quick");
+        visibilityQuick.selectedProperty().bindBidirectional(showMethods);
+        tooltip(visibilityQuick, "Methoden ausblenden");
+        updateVisibilityQuick(visibilityQuick);
+        visibilityQuick.selectedProperty().addListener((obs, before, selected) -> updateVisibilityQuick(visibilityQuick));
 
         MenuItem arrange = new MenuItem("Objekte automatisch anordnen", icon(ARRANGE));
         arrange.setOnAction(e -> diagram.arrange());
@@ -158,7 +168,7 @@ final class DiagramWindow implements TraceClient.Listener {
         tooltip(follow, "Dem Ablauf automatisch folgen");
         ViewToggles objectToggles = new ViewToggles(false, diagram::setShowValues, diagram::setFollowing);
         ViewToggles sequenceToggles = new ViewToggles(true, sequence::setValues, sequence::setFollowing);
-        objectToggles.bind(values, follow);
+        objectToggles.bind(valuesOption, follow);
         diagram.onManualNavigation(() -> objectToggles.following().set(false));
         sequence.onReview(() -> sequenceToggles.following().set(false));
 
@@ -222,10 +232,10 @@ final class DiagramWindow implements TraceClient.Listener {
         animate.selectedProperty().addListener((obs, previous, selected) -> sequence.setAnimations(selected));
         MenuItem clear = new MenuItem("Verlauf leeren …");
         clear.disableProperty().bind(sequence.emptyProperty());
-        MenuButton options = new MenuButton("", icon(OPTIONS), methods, arrange, animate, clear);
+        MenuButton options = new MenuButton("", icon(OPTIONS), arrange, animate, clear);
         options.getStyleClass().add("tool-button");
         tooltip(options, "Diagrammoptionen");
-        methods.visibleProperty().bind(sequenceView.selectedProperty().not());
+        methodsOption.visibleProperty().bind(sequenceView.selectedProperty().not());
         arrange.visibleProperty().bind(sequenceView.selectedProperty().not());
         animate.visibleProperty().bind(sequenceView.selectedProperty());
         clear.visibleProperty().bind(sequenceView.selectedProperty());
@@ -246,7 +256,7 @@ final class DiagramWindow implements TraceClient.Listener {
         });
 
         HBox playback = group(pause,step,icon(GAUGE),speed,speedText);
-        HBox display = group(values,follow);
+        HBox display = group(new HBox(visibilityQuick, visibility),follow);
         HBox navigation = group(zoomOut,fit,zoomIn);
         HBox tools = sourceHighlighter == null ? group(gc,legendButton,options,status)
             : group(gc,code,legendButton,options,status);
@@ -269,8 +279,11 @@ final class DiagramWindow implements TraceClient.Listener {
         sequenceView.selectedProperty().addListener((obs, before, selected) -> {
             showingSequence = selected;
             if (reviewingSource && !selected) restoreCurrentSource();
-            (selected ? objectToggles : sequenceToggles).unbind(values, follow);
-            (selected ? sequenceToggles : objectToggles).bind(values, follow);
+            (selected ? objectToggles : sequenceToggles).unbind(valuesOption, follow);
+            (selected ? sequenceToggles : objectToggles).bind(valuesOption, follow);
+            visibilityQuick.selectedProperty().unbindBidirectional(selected ? showMethods : sequenceToggles.values());
+            visibilityQuick.selectedProperty().bindBidirectional(selected ? sequenceToggles.values() : showMethods);
+            updateVisibilityQuick(visibilityQuick);
             String fitAction = selected ? "Sequenzbreite einpassen" : "Alle Objekte einpassen";
             fit.getTooltip().setText(fitAction);
             fit.setAccessibleText(fitAction);
@@ -382,6 +395,15 @@ final class DiagramWindow implements TraceClient.Listener {
             else diagram.zoom(factor);
         });
         return button;
+    }
+
+    private void updateVisibilityQuick(ToggleButton button) {
+        boolean visible = button.isSelected();
+        button.setGraphic(icon(showingSequence ? VALUES : visible ? EYE : EYE_OFF));
+        String what = showingSequence ? "Werte" : "Methoden";
+        String action = what + (visible ? " ausblenden" : " anzeigen");
+        button.setAccessibleText(action);
+        button.getTooltip().setText(action);
     }
 
     private static HBox group(javafx.scene.Node... nodes) {

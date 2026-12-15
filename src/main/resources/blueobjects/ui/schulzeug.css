@@ -37,6 +37,28 @@
     -fx-border-insets: -1;
     -fx-border-radius: 11;
 }
+.visibility-quick {
+    -fx-background-radius: 10 0 0 10;
+    -fx-border-radius: 10 0 0 10;
+}
+.visibility-menu {
+    -fx-background-radius: 0 10 10 0;
+    -fx-border-radius: 0 10 10 0;
+    -fx-border-insets: 0 0 0 -1;
+    -fx-padding: 0 4;
+}
+.visibility-menu > .label {
+    -fx-padding: 0 4 0 6;
+}
+.visibility-menu > .arrow-button {
+    -fx-padding: 0 5 0 4;
+}
+.visibility-quick:focused {
+    -fx-border-radius: 11 0 0 11;
+}
+.visibility-menu:focused {
+    -fx-border-radius: 0 11 11 0;
+}
 .slider .track {
     -fx-background-color: #85858B;
     -fx-background-radius: 3;
