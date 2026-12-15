@@ -49,7 +49,15 @@ final class SequenceHistory {
             return invocation(MethodNames.display(method), values, true);
         }
 
-        String constructor(boolean values) {
+        String creationDetails(Participant instance, boolean values) {
+            String type = instance.detail();
+            String description = type.isEmpty() ? "Objekterzeugung" : "Neues Objekt vom Typ " + type;
+            String role = !type.isEmpty() && !type.equals(simple(owner(method)))
+                ? "Konstruktor der Oberklasse" : "Beobachteter Konstruktor";
+            return description + "\n" + role + " " + constructor(values);
+        }
+
+        private String constructor(boolean values) {
             return invocation(simple(owner(method))
                 + MethodNames.display(method).substring("<init>".length()), values, true);
         }

@@ -57,7 +57,13 @@ public class SequenceHistoryTest {
         check(messages.size() == 4, "A constructor body exit must not invent an extra return message");
         check(messages.getFirst().type() == Type.CREATE && messages.getFirst().label(true).equals("«erzeugen»"),
             "A superclass constructor must not be presented as the type of the new instance");
-        check(messages.getFirst().constructor(true).equals("Basis(ziel = knoten2, …)"), "Actual constructor parameters");
+        Participant instance = history.participants().stream().filter(p -> p.lane().equals(messages.getFirst().to()))
+            .findFirst().orElseThrow();
+        check(messages.getFirst().creationDetails(instance, true).equals(
+            "Neues Objekt vom Typ Knoten\nKonstruktor der Oberklasse Basis(ziel = knoten2, …)"),
+            "Creation details distinguish the concrete type from the superclass constructor");
+        check(messages.getFirst().creationDetails(instance, false).endsWith("Basis(Knoten)"),
+            "Hidden values stay hidden in constructor details");
         check(messages.get(1).from().equals(messages.getFirst().to()) && messages.get(1).to().equals(messages.getFirst().from()),
             "The completed new expression points back to its creator");
         check(messages.get(2).label(false).equals("verbinde(Knoten)")

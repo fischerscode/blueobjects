@@ -584,7 +584,7 @@ final class SequenceDiagram extends BorderPane {
     private String describe(Message message, Map<Lane, Participant> participants) {
         String description = switch (message.type()) {
             case CALL -> "Aufruf " + message.callDetails(values);
-            case CREATE -> "Objekterzeugung, beobachteter Konstruktor " + message.constructor(values);
+            case CREATE -> message.creationDetails(participants.get(message.to()), values);
             case RETURN -> "Rückkehr aus " + MethodNames.display(message.method())
                 + (values && !message.transfer().isEmpty() ? ", Wert " + message.label(true) : "");
             case RESULT -> "Ergebnis des new-Ausdrucks";
