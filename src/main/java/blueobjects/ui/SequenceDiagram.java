@@ -278,6 +278,7 @@ final class SequenceDiagram extends BorderPane {
     void pulse(double elapsed, boolean playing, double progress) {
         this.playing = playing;
         if (!animations || !following) return;
+        boolean finished = progress == 1 && messageProgress < 1;
         if (progress > messageProgress) {
             messageProgress = progress;
             if (moving != null) moving.show(progress);
@@ -286,7 +287,7 @@ final class SequenceDiagram extends BorderPane {
         Point2D current = new Point2D(horizontalOffset(), verticalOffset());
         double amount = -Math.expm1(-elapsed / .070);
         Point2D next = current.interpolate(scrollTarget, amount);
-        if (next.distance(scrollTarget) < .35) {
+        if (finished || next.distance(scrollTarget) < .35) {
             setOffsets(scrollTarget.getX(), scrollTarget.getY());
             scrollTarget = null;
         } else setOffsets(next.getX(), next.getY());
