@@ -6,6 +6,7 @@ import blueobjects.protocol.Wire.SourcePosition;
 import blueobjects.ui.SequenceHistory.*;
 import javafx.animation.Interpolator;
 import javafx.application.Platform;
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanWrapper;
 import javafx.beans.property.ReadOnlyObjectProperty;
@@ -42,6 +43,7 @@ import java.util.Set;
 
 final class SequenceDiagram extends BorderPane {
     private static final double COLUMN = 184, LEFT = 112, ROW = 54, TOP = 16, HEADER = 62, ACTIVATION_TAIL = 28;
+    private static final double CARD_WIDTH = 150, CARD_HEIGHT = 44, CARD_HALF_WITH_MARGIN = CARD_WIDTH / 2 + 8;
     private static final Color LINE = Color.web("#85858B"),
         CALL = Color.web("#0066D6"), RETURN = Color.web("#237344"), CREATE = Color.web("#6444A1"),
         THROW = Color.web("#B8261D"), SELECTED = Color.web("#DCEEFF");
@@ -64,6 +66,7 @@ final class SequenceDiagram extends BorderPane {
     private final ReadOnlyObjectWrapper<SourcePosition> reviewedSource = new ReadOnlyObjectWrapper<>();
     private boolean shown, connected, originalTempo, followQueued, values = true, following = true;
     private boolean animations = true;
+    private boolean playing = true;
     private long animatedSequence = -1;
     private double messageProgress = 1;
     private MovingMessage moving;
@@ -101,7 +104,9 @@ final class SequenceDiagram extends BorderPane {
         header.setPrefHeight(HEADER);
         header.setMaxHeight(HEADER);
         Rectangle clip = new Rectangle();
-        clip.widthProperty().bind(header.widthProperty());
+        clip.widthProperty().bind(Bindings.createDoubleBinding(
+            () -> Math.min(header.getWidth(), scroll.getViewportBounds().getWidth()),
+            header.widthProperty(), scroll.viewportBoundsProperty()));
         clip.heightProperty().bind(header.heightProperty());
         header.setClip(clip);
 
@@ -174,7 +179,7 @@ final class SequenceDiagram extends BorderPane {
         followQueued = true;
         Platform.runLater(() -> {
             followQueued = false;
-            if (shown && following) followLast(false);
+            if (shown && following) followLast(!playing && messageProgress == 1);
         });
     }
 
@@ -223,6 +228,7 @@ final class SequenceDiagram extends BorderPane {
     }
 
     void pulse(double elapsed, boolean playing, double progress) {
+        this.playing = playing;
         if (!animations || !following) return;
         if (progress > messageProgress) {
             messageProgress = progress;
@@ -244,6 +250,10 @@ final class SequenceDiagram extends BorderPane {
             moving.show(1);
             moving = null;
         }
+    }
+
+    void settleFollowing() {
+        if (shown && following) followLast(true);
     }
 
     private void updateStatus() {
@@ -324,7 +334,7 @@ final class SequenceDiagram extends BorderPane {
             if (animated != null && animated.type() == Type.CREATE && animated.to().equals(lane) && birth != null)
                 newLifeline = lifeline;
             VBox pinnedHead = participantHead(participant);
-            pinnedHead.relocate(x - 75, 8);
+            pinnedHead.relocate(x - CARD_WIDTH / 2, 8);
             pinned.put(lane, pinnedHead);
             headers.getChildren().add(pinnedHead);
         }
@@ -370,7 +380,7 @@ final class SequenceDiagram extends BorderPane {
             SequenceArrow arrow = arrow(from, to, y, self, birth, placement, message.type(), color);
             marks.getChildren().add(arrow);
 
-            double labelEnd = birth ? to + (to > from ? -75 : 75) : to;
+            double labelEnd = birth ? to - Math.copySign(CARD_WIDTH / 2, to - from) : to;
             double labelX = self ? Math.max(from, to) + 5 : Math.min(from, labelEnd) + 6;
             double labelWidth = self ? Math.min(155, width - labelX - 6) : Math.abs(labelEnd - from) - 12;
             if (labelWidth > 360) {
@@ -387,7 +397,7 @@ final class SequenceDiagram extends BorderPane {
             VBox head = null;
             if (birth) {
                 head = participantHead(people.get(message.to()));
-                head.relocate(columns.get(message.to()) - 75, y - 22);
+                head.relocate(columns.get(message.to()) - CARD_WIDTH / 2, y - CARD_HEIGHT / 2);
                 marks.getChildren().add(head);
             }
             if (message == animated) {
@@ -410,7 +420,7 @@ final class SequenceDiagram extends BorderPane {
         }
         // ScrollPane uses relative offsets, which would otherwise jump as the chart grows.
         setOffsets(oldX, oldY);
-        if (following) followLast(false);
+        if (following) followLast(!playing && messageProgress == 1);
     }
 
     private static double rowY(int row) { return TOP + 36 + ROW * row; }
@@ -424,7 +434,7 @@ final class SequenceDiagram extends BorderPane {
         boolean dashed = type != Type.CALL;
         double direction = to > from ? 1 : -1;
         double start = from + (placement.fromSlot() < 0 ? 0 : 5 * direction);
-        double end = to - (birth ? 75 : placement.toSlot() < 0 ? 0 : 5) * direction;
+        double end = to - (birth ? CARD_WIDTH / 2 : placement.toSlot() < 0 ? 0 : 5) * direction;
         if (self) {
             double elbow = Math.max(from, to) + 49;
             return new SequenceArrow(List.of(new Point2D(from + 5, y), new Point2D(elbow, y),
@@ -513,7 +523,7 @@ final class SequenceDiagram extends BorderPane {
         detail.getStyleClass().add("sequence-type");
         VBox box = participant.detail().isEmpty() ? new VBox(name) : new VBox(name, detail);
         box.setAlignment(Pos.CENTER);
-        box.setPrefSize(150, 44);
+        box.setPrefSize(CARD_WIDTH, CARD_HEIGHT);
         box.getStyleClass().add("sequence-participant");
         box.setAccessibleText(participant.name() + " " + participant.detail());
         return box;
@@ -551,7 +561,7 @@ final class SequenceDiagram extends BorderPane {
         button.focusedProperty().addListener((obs, previous, focused) -> {
             if (focused && shown) {
                 stopFollowing();
-                ensureVisible(message, true, true);
+                revealFocusedMessage(message);
             }
         });
         button.setOnKeyPressed(event -> {
@@ -594,62 +604,44 @@ final class SequenceDiagram extends BorderPane {
 
     private void followLast(boolean immediate) {
         if (rendered.isEmpty()) return;
+        double width = viewportWidth();
+        if (width <= 0 || viewportHeight() <= 0) return;
         Message latest = rendered.getLast();
-        if (latest.type() != Type.COLLECTED) {
-            ensureVisible(latest, false, immediate);
-            return;
-        }
         double x = horizontalOffset();
-        double w = scroll.getViewportBounds().getWidth();
-        double center = x + w / 2;
-        double mark = latest.reclaimed().stream().map(columns::get)
-            .min(Comparator.comparingDouble(col -> Math.abs(col - center))).orElse(center);
-        double y = rowY(rendered.size() - 1);
-        revealBounds(mark - 16, mark + 103, y - 18, y + 20, immediate);
-    }
-
-    private void ensureVisible(Message message, boolean focused, boolean immediate) {
-        Button button = buttons.get(message.sequence());
-        if (button == null) return;
-        double w = scroll.getViewportBounds().getWidth();
-        double left = Math.min(button.getLayoutX(), Math.min(columns.get(message.from()), columns.get(message.to()))) - 20;
-        double right = Math.max(button.getLayoutX() + button.getWidth(),
-            Math.max(columns.get(message.from()), columns.get(message.to()))) + 20;
-        if (right - left > w) {
-            left = button.getLayoutX() - 8;
-            right = button.getLayoutX() + button.getWidth() + 8;
-            if (!focused) {
-                double target = columns.get(message.to());
-                left = Math.min(left, target - 90);
-                right = Math.max(right, target + 90);
-            }
-            if (right - left > w) {
-                double center = button.getLayoutX() + button.getWidth() / 2;
-                left = center - w / 2;
-                right = center + w / 2;
-            }
+        Button label = buttons.get(latest.sequence());
+        if (label != null) {
+            double left = label.getLayoutX();
+            double right = left + label.getWidth();
+            x = SequenceViewport.follow(x, width, columns.get(latest.from()), columns.get(latest.to()),
+                CARD_HALF_WITH_MARGIN, left, right);
+        } else if (latest.type() == Type.COLLECTED) {
+            double center = x + width / 2;
+            double mark = latest.reclaimed().stream().map(columns::get)
+                .min(Comparator.comparingDouble(col -> Math.abs(col - center))).orElse(center);
+            x = SequenceViewport.follow(x, width, mark, mark, CARD_HALF_WITH_MARGIN, mark + 13, mark + 107);
         }
-        revealBounds(left, right, button.getLayoutY() - 8, button.getLayoutY() + ROW + 8, immediate);
-    }
-
-    private void revealBounds(double left, double right, double top, double bottom, boolean immediate) {
-        double x = horizontalOffset(), y = verticalOffset();
-        double w = scroll.getViewportBounds().getWidth(), h = scroll.getViewportBounds().getHeight();
-        if (w <= 0 || h <= 0) return;
-        if (left < x) x = left;
-        if (right > x + w) x = right - w;
-        if (top < y) y = top;
-        if (bottom > y + h) y = bottom - h;
         if (immediate || !animations) {
             scrollTarget = null;
-            setOffsets(x, y);
+            setOffsets(x, verticalRange());
         } else {
-            scrollTarget = new Point2D(Math.clamp(x, 0, horizontalRange()), Math.clamp(y, 0, verticalRange()));
+            scrollTarget = new Point2D(Math.clamp(x, 0, horizontalRange()), verticalRange());
         }
     }
 
-    private double horizontalRange() { return Math.max(0, chart.getWidth() - scroll.getViewportBounds().getWidth()); }
-    private double verticalRange() { return Math.max(0, chart.getHeight() - scroll.getViewportBounds().getHeight()); }
+    private void revealFocusedMessage(Message message) {
+        Button label = buttons.get(message.sequence());
+        if (label == null) return;
+        double x = SequenceViewport.reveal(horizontalOffset(), viewportWidth(),
+            label.getLayoutX() - 8, label.getLayoutX() + label.getWidth() + 8);
+        double y = SequenceViewport.reveal(verticalOffset(), viewportHeight(),
+            label.getLayoutY() - 8, label.getLayoutY() + ROW + 8);
+        setOffsets(x, y);
+    }
+
+    private double viewportWidth() { return scroll.getViewportBounds().getWidth(); }
+    private double viewportHeight() { return scroll.getViewportBounds().getHeight(); }
+    private double horizontalRange() { return Math.max(0, chart.getWidth() - viewportWidth()); }
+    private double verticalRange() { return Math.max(0, chart.getHeight() - viewportHeight()); }
     private double horizontalOffset() { return scroll.getHvalue() * horizontalRange(); }
     private double verticalOffset() { return scroll.getVvalue() * verticalRange(); }
 
@@ -662,6 +654,6 @@ final class SequenceDiagram extends BorderPane {
     private void syncHeader() {
         headers.setTranslateX(-horizontalOffset());
         double y = verticalOffset();
-        pinned.forEach((lane, head) -> head.setVisible(!births.containsKey(lane) || births.get(lane) + 22 < y));
+        pinned.forEach((lane, head) -> head.setVisible(!births.containsKey(lane) || births.get(lane) - CARD_HEIGHT / 2 < y));
     }
 }

@@ -12,6 +12,7 @@ mkdir -p "$testdir/project" "$testdir/driver"
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.agent.VisibleReachabilityTest
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ui.MethodRowsTest
 "${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ui.SequenceHistoryTest
+"${JAVA_BIN}java" -cp "$testdir/driver:build/blueobjects.jar" blueobjects.ui.SequenceViewportTest
 "${JAVA_BIN}java" -cp "$testdir/driver" blueobjects.portable.LauncherConfigTest "$testdir/portable"
 if [[ -n ${BLUEJ_LIB:-} ]]; then
   diagram_cp="$testdir/driver:build/blueobjects.jar:$BLUEJ_LIB/*"

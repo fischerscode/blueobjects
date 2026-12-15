@@ -85,6 +85,7 @@ final class DiagramWindow implements TraceClient.Listener {
                 else if (completingPausedFrame) {
                     // Keep the new frame visible and unacknowledged until the next click.
                     completingPausedFrame = false;
+                    sequence.settleFollowing();
                     updateStepButton();
                 }
             }
