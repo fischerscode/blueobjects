@@ -134,6 +134,9 @@ final class ProjectTransformer implements ClassFileTransformer {
                             Object value = analyzer.stack == null || analyzer.stack.isEmpty() ? null : analyzer.stack.getLast();
                             var slot = entered && opcode == ASTORE && (value instanceof String || value == Opcodes.NULL)
                                 ? methodVariables.storedReference(index, after) : null;
+                            // Refresh lexical scopes before ASTORE while the previous value
+                            // is still available for the write event, even when javac reuses a slot.
+                            if (slot != null) sampleLocals(index < 4 ? 1 : index < 256 ? 2 : 4);
                             super.visitVarInsn(opcode, index);
                             if (slot != null) {
                                 super.visitVarInsn(ALOAD, index);

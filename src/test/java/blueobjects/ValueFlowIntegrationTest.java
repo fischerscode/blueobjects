@@ -102,6 +102,11 @@ public final class ValueFlowIntegrationTest {
         long scopedId = piece(scoped,502).id();
         check(references(scoped,"hold").contains(new MethodReference("scoped",scopedId,false)),
             "A block-local reference must be visible inside its scope");
+        Frame reused = frames.stream().filter(f -> f.kind()==Kind.LOCAL_WRITE && f.field().equals("afterBlock"))
+            .findFirst().orElseThrow();
+        check(references(reused,"hold").contains(new MethodReference("afterBlock",target,false))
+            && references(reused,"hold").stream().noneMatch(r -> r.target()==scopedId)
+            && !piece(reused,502).visiblyReachable(), "A local write after a block must release expired roots immediately");
         Frame afterScope = frames.stream().filter(f -> f.kind()==Kind.ENTER && method(f,"nothing")).reduce((a,b) -> b).orElseThrow();
         check(references(afterScope,"hold").stream().noneMatch(r -> r.target()==scopedId)
             && !piece(afterScope,502).visiblyReachable(),"Leaving the scope must release its visible root");

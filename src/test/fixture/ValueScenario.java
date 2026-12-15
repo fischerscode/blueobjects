@@ -30,6 +30,7 @@ public final class ValueScenario {
                 Piece scoped = new Piece(502);
                 echo(scoped);
             }
+            Piece afterBlock = held;
             nothing(52);
             Piece returned = fresh();
             echo(returned);
