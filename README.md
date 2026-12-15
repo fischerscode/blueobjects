@@ -2,18 +2,40 @@
 
 BlueObjects zeigt Java-Ausführungen live in BlueJ. **Objekte** zeigt die Objekte und ihre Referenzen. **Sequenz** zeigt, wer wen aufruft und welche Werte zurückkommen. Du kannst in beiden Ansichten die Ausführung verlangsamen, pausieren und mit **F8** schrittweise weitergehen.
 
-![BlueObjects zeigt eine verkettete Liste. Der blaue Aufrufpunkt wandert über das Attribut nachfolger von einem Knoten zum nächsten.](docs/media/objektdiagramm.png)
+![Objektdiagramm einer verketteten Liste in BlueObjects mit Werkzeugleiste für beide Ansichten](docs/media/objektdiagramm.png)
+
+## Kurze Vorführungen
 
 <details>
-<summary>Animation von summe() ansehen</summary>
+<summary>Objektdiagramm · Aufrufe und Rückgabewerte</summary>
 
-![Der blaue Punkt wandert durch die Liste bis zum Abschluss. Die grünen Rückgaben laufen mit den Werten 0, 30, 50 und 60 zurück.](docs/media/methodenfluss.gif)
+`summe()` wandert über die Referenzen durch die Liste. Die Rückgaben `0`, `30`, `50`, `60` und `60` laufen zu den jeweiligen Aufrufern zurück.
+
+![Blaue Aufrufpunkte laufen durch die verketteten Objektkarten. Grüne Punkte tragen die Zwischensummen zurück.](docs/media/methodenfluss.gif)
+
+</details>
+
+<details>
+<summary>Sequenzdiagramm · Umschalten, pausieren und weitersteppen</summary>
+
+Mitten in `summe()` wechselt die Ansicht zu **Sequenz**. Pfeile und wachsende Aktivierungsbalken zeigen die Aufrufkette. **Pause** hält die Anzeige an und **Schritt** setzt sie fort.
+
+![BlueObjects wechselt vom Objekt- zum Sequenzdiagramm. Die Aufrufe werden nach der Pause schrittweise fortgesetzt und die Rückgabewerte erscheinen an den Pfeilen.](docs/media/sequenzdiagramm.gif)
+
+</details>
+
+<details>
+<summary>Objektlebenszyklus · Einfügen, entfernen und freigeben</summary>
+
+`vorneEinfuegen(5)` erzeugt einen neuen Listenkopf. Nach `vorneEntfernen()` und einer beobachteten Garbage Collection endet seine Lebenslinie mit einem Kreuz.
+
+![Im Objektdiagramm erscheint ein neuer Listenknoten. Nach seiner Entfernung zeigt die Sequenzansicht ein Kreuz auf seiner Lebenslinie.](docs/media/objektlebenszyklus.gif)
 
 </details>
 
 ## Installation in BlueJ 6.0.1
 
-1. **blueobjects.jar** aus dem GitHub-Release herunterladen und BlueJ schließen. Die JAR enthält die Erweiterung und ihren Agenten.
+1. [**blueobjects.jar** herunterladen](https://github.com/fischerscode/blueobjects/releases/latest/download/blueobjects.jar) und BlueJ schließen. Die JAR enthält die Erweiterung und ihren Agenten.
 2. Die JAR in den persönlichen Erweiterungsordner kopieren. Lege den Ordner bei Bedarf an.
 
    | System | Persönlicher Erweiterungsordner |
@@ -79,7 +101,7 @@ Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachri
 ```
 BlueJ JVM                                   Projekt-JVM
 ┌────────────────────┐                      ┌─────────────────────────────┐
-│ JavaFX-Diagramm    │  lokale Frames   ◀── │ Agent: ASM + RuntimeTrace  │
+│ Objekte · Sequenz  │  lokale Frames   ◀── │ Agent: ASM + RuntimeTrace  │
 │ Animation          │ ─ Tempo + ACK ──▶   │ Methoden und Referenzen    │
 └────────────────────┘                      └──────────┬──────────────────┘
                                                       │
@@ -132,8 +154,9 @@ Der [Workflow](.github/workflows/build.yml) baut und testet die JAR bei Pull Req
 2. Den vorgesehenen Commit auf GitHub bereitstellen und den passenden Tag pushen.
 
    ```bash
-   git tag -a v1.1.4 -m "BlueObjects 1.1.4"
-   git push origin v1.1.4
+   version=$(cat VERSION)
+   git tag -a "v$version" -m "BlueObjects $version"
+   git push origin main "v$version"
    ```
 
 3. Den Entwurf und seine JAR unter **Releases** prüfen und veröffentlichen.
