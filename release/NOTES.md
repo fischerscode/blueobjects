@@ -1,10 +1,11 @@
-BlueObjects 1.2.0 bringt ein animiertes **Sequenzdiagramm** neben das Live-Objektdiagramm. Beide Ansichten zeigen dieselbe Java-Ausführung.
+BlueObjects 1.2.1 korrigiert die Anzeige lokaler Referenzen, die Quellzeilen bei Ausnahmen und die automatische Vergabe von Objektnamen.
 
-## Neu in 1.2.0
+## Änderungen in 1.2.1
 
-- **Sequenzdiagramm.** Aufrufe und Rückgaben laufen entlang der Pfeile. Aktivierungsbalken wachsen mit der Ausführung und zeigen verschachtelte Aufrufe. Bei einer beobachteten Garbage Collection endet die Lebenslinie des freigegebenen Objekts mit einem Kreuz.
-- **Navigation.** Der Sequenzverlauf bleibt beim Ansichtswechsel erhalten. **Folgen** hält die aktuelle Nachricht und die Empfängerkarte im Bild. Mit dem Zoom kannst du Details lesen oder mehr Lebenslinien gleichzeitig betrachten.
-- **Werkzeuge.** Tempo, **Pause**, **F8**, **Werte** und die Legende funktionieren in beiden Ansichten. Im Objektdiagramm schaltet **Methoden** die Methodenzeilen direkt ein oder aus. Im Sequenzverlauf kannst du eine Nachricht auswählen und ihre Codezeile in BlueJ öffnen.
+- **Lokale Variablen.** Bei der nächsten Referenzzuweisung nach einem Block verschwinden abgelaufene Variablen aus dem Diagramm. Wenn damit der letzte sichtbare Pfad zu einem Objekt entfällt, wird seine Karte grau.
+- **Ausnahmen.** Wenn eine Ausnahme eine Methode verlässt, kannst du bei vorhandenen Zeileninformationen zur betreffenden Codezeile springen. Das funktioniert auch bei einer Division durch null.
+- **Objektnamen.** Automatisch vergebene Namen bleiben auch dann eindeutig, wenn Klassennamen wie `A` und `A1` sonst beide den Namen `a11` ergeben würden.
+- **Vererbung.** Im Sequenzdiagramm nennt der Tooltip zur Objekterzeugung den tatsächlichen Objekttyp und kennzeichnet den Konstruktor der Oberklasse.
 
 ## Installieren und ausprobieren
 
@@ -15,4 +16,4 @@ BlueObjects 1.2.0 bringt ein animiertes **Sequenzdiagramm** neben das Live-Objek
    - macOS `~/Library/Preferences/org.bluej/extensions2/`
 3. Ein Projekt öffnen und **Werkzeuge → Live-Diagramme** wählen. Im Listenbeispiel lässt sich mit `summe()` der Wechsel zwischen **Objekte** und **Sequenz** ausprobieren.
 
-[Vorführung mit GIFs und Beispielen](https://github.com/fischerscode/blueobjects/blob/v1.2.0/README.md)
+[Vorführung mit GIFs und Beispielen](https://github.com/fischerscode/blueobjects/blob/v1.2.1/README.md)
