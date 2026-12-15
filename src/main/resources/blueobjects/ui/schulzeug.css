@@ -30,11 +30,12 @@
 .tool-button:selected {
     -fx-background-color: #DCEEFF;
     -fx-border-color: #007AFF;
-    -fx-border-width: 1.5;
 }
 .tool-button:focused {
     -fx-border-color: #007AFF;
     -fx-border-width: 2;
+    -fx-border-insets: -1;
+    -fx-border-radius: 11;
 }
 .slider .track {
     -fx-background-color: #85858B;

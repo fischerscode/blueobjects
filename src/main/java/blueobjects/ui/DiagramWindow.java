@@ -7,6 +7,8 @@ import javafx.animation.AnimationTimer;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.BooleanProperty;
+import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.*;
 import javafx.scene.Scene;
@@ -22,12 +24,11 @@ import javafx.util.Duration;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.function.Consumer;
 
 final class DiagramWindow implements TraceClient.Listener {
     private static final int[] DELAYS = {2000, 1500, 750, 375, 180, 0};
     private static final String[] SPEEDS = {"0,375×", "0,5×", "1×", "2×", "4×", "Originaltempo"};
-    private static final String EYE = "M2 11 Q11 1 20 11 Q11 21 2 11 Z M14 11 A3 3 0 1 1 8 11 A3 3 0 1 1 14 11";
-    private static final String EYE_OFF = "M3 3 L19 19 M5 7 Q12 3 20 11 Q18 14 15 16 M3 8 L2 11 Q7 18 12 17";
     private static final String VALUES = "M3 5 H14 L20 11 L14 17 H3 Z M7 11 H10 M13 11 H16";
     private static final String ARRANGE = "M2 2 H9 V9 H2 Z M13 2 H20 V9 H13 Z M2 13 H9 V20 H2 Z M13 13 H20 V20 H13 Z";
     private static final String PAUSE = "M8 4 V18 M15 4 V18";
@@ -68,6 +69,24 @@ final class DiagramWindow implements TraceClient.Listener {
     private boolean reviewingSource;
     private boolean showingSequence;
     private long lastPulse;
+
+    private record ViewToggles(BooleanProperty values, BooleanProperty following) {
+        ViewToggles(boolean showValues, Consumer<Boolean> updateValues, Consumer<Boolean> updateFollowing) {
+            this(new SimpleBooleanProperty(showValues), new SimpleBooleanProperty(true));
+            values.addListener((obs, previous, selected) -> updateValues.accept(selected));
+            following.addListener((obs, previous, selected) -> updateFollowing.accept(selected));
+        }
+
+        void bind(ToggleButton valuesButton, ToggleButton followButton) {
+            valuesButton.selectedProperty().bindBidirectional(values);
+            followButton.selectedProperty().bindBidirectional(following);
+        }
+
+        void unbind(ToggleButton valuesButton, ToggleButton followButton) {
+            valuesButton.selectedProperty().unbindBidirectional(values);
+            followButton.selectedProperty().unbindBidirectional(following);
+        }
+    }
 
     private final AnimationTimer timer = new AnimationTimer() {
         @Override public void handle(long now) {
@@ -115,40 +134,33 @@ final class DiagramWindow implements TraceClient.Listener {
         speed.setAccessibleText("Ausführungsgeschwindigkeit");
         speed.setBlockIncrement(1);
         speed.setMinWidth(80);
-        speed.setPrefWidth(125);
+        speed.setPrefWidth(108);
         tooltip(speed, "Ausführungsgeschwindigkeit");
         speedText.setStyle("-fx-font-weight: 500; -fx-text-fill: #1D1D1F;");
         speedText.setMinWidth(65);
-        speedText.setPrefWidth(90);
 
-        ToggleButton methods = new ToggleButton("Methoden", icon(EYE));
-        methods.getStyleClass().add("tool-button");
+        CheckMenuItem methods = new CheckMenuItem("Methoden anzeigen");
         methods.setSelected(true);
-        tooltip(methods, "Methoden anzeigen oder ausblenden");
-        methods.selectedProperty().addListener((obs, a, b) -> {
-            methods.setGraphic(icon(b ? EYE : EYE_OFF));
-            diagram.setShowMethods(b);
-        });
+        methods.selectedProperty().addListener((obs, before, selected) -> diagram.setShowMethods(selected));
 
         ToggleButton values = new ToggleButton("Werte", icon(VALUES));
         values.getStyleClass().add("tool-button");
-        tooltip(values, "Parameter und Rückgabewerte am Animationspunkt anzeigen");
+        tooltip(values, "Parameter und Rückgabewerte anzeigen");
 
-        Button arrange = new Button();
-        arrange.setGraphic(icon(ARRANGE));
-        arrange.getStyleClass().add("tool-button");
+        MenuItem arrange = new MenuItem("Objekte automatisch anordnen", icon(ARRANGE));
         arrange.setOnAction(e -> diagram.arrange());
-        tooltip(arrange, "Objekte automatisch anordnen");
         gc.getStyleClass().add("tool-button");
         gc.setDisable(true);
         tooltip(gc, "Garbage Collection anstoßen – nicht mehr erreichbare Objekte können freigegeben werden");
 
         ToggleButton follow = new ToggleButton("Folgen",icon(FOLLOW));
         follow.getStyleClass().add("tool-button");
-        follow.setSelected(true);
-        tooltip(follow,"Der Aktion mit der Kamera folgen");
-        follow.selectedProperty().addListener((obs,before,selected) -> diagram.setFollowing(selected));
-        diagram.onManualNavigation(() -> follow.setSelected(false));
+        tooltip(follow, "Dem Ablauf automatisch folgen");
+        ViewToggles objectToggles = new ViewToggles(false, diagram::setShowValues, diagram::setFollowing);
+        ViewToggles sequenceToggles = new ViewToggles(true, sequence::setValues, sequence::setFollowing);
+        objectToggles.bind(values, follow);
+        diagram.onManualNavigation(() -> objectToggles.following().set(false));
+        sequence.onReview(() -> sequenceToggles.following().set(false));
 
         pause.getStyleClass().add("tool-button");
         pause.setDisable(true);
@@ -159,6 +171,7 @@ final class DiagramWindow implements TraceClient.Listener {
         step.setOnAction(event -> advanceOneStep());
         MenuButton code = new MenuButton("Code",icon(CODE),revealReviewedSource,revealSource,followSource);
         code.getStyleClass().add("tool-button");
+        code.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         tooltip(code,"Codezeile im BlueJ-Editor");
         revealSource.setDisable(true);
         revealSource.setOnAction(event -> revealPausedSource());
@@ -189,6 +202,7 @@ final class DiagramWindow implements TraceClient.Listener {
 
         ToggleButton legendButton = new ToggleButton("Legende",icon(INFO));
         legendButton.getStyleClass().add("tool-button");
+        legendButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
         tooltip(legendButton,"Legende ein- oder ausblenden");
         DiagramLegend legend = new DiagramLegend();
         legend.prefWidthProperty().bind(Bindings.min(322,stage.widthProperty().multiply(.47)));
@@ -203,28 +217,18 @@ final class DiagramWindow implements TraceClient.Listener {
         zoomOut.disableProperty().bind(emptySequence);
         zoomIn.disableProperty().bind(emptySequence);
         fit.disableProperty().bind(emptySequence);
-        ToggleButton sequenceValues = new ToggleButton("Werte", icon(VALUES));
-        sequenceValues.getStyleClass().add("tool-button");
-        sequenceValues.setSelected(true);
-        tooltip(sequenceValues, "Parameter und Rückgabewerte im Sequenzdiagramm anzeigen");
-        sequenceValues.selectedProperty().addListener((obs, previous, selected) -> sequence.setValues(selected));
-        ToggleButton live = new ToggleButton("Live", icon(FOLLOW));
-        live.getStyleClass().add("tool-button");
-        live.setSelected(true);
-        tooltip(live, "Zu neuen Nachrichten im Sequenzdiagramm scrollen");
-        live.selectedProperty().addListener((obs, previous, selected) -> sequence.setFollowing(selected));
-        sequence.onReview(() -> live.setSelected(false));
         CheckMenuItem animate = new CheckMenuItem("Animationen");
         animate.setSelected(true);
         animate.selectedProperty().addListener((obs, previous, selected) -> sequence.setAnimations(selected));
-        MenuItem collect = new MenuItem("Garbage Collection anstoßen");
-        collect.disableProperty().bind(gc.disableProperty());
-        collect.setOnAction(event -> gc.fire());
         MenuItem clear = new MenuItem("Verlauf leeren …");
         clear.disableProperty().bind(sequence.emptyProperty());
-        MenuButton sequenceOptions = new MenuButton("", icon(OPTIONS), animate, new SeparatorMenuItem(), collect, clear);
-        sequenceOptions.getStyleClass().add("tool-button");
-        tooltip(sequenceOptions, "Sequenzoptionen");
+        MenuButton options = new MenuButton("", icon(OPTIONS), methods, arrange, animate, clear);
+        options.getStyleClass().add("tool-button");
+        tooltip(options, "Diagrammoptionen");
+        methods.visibleProperty().bind(sequenceView.selectedProperty().not());
+        arrange.visibleProperty().bind(sequenceView.selectedProperty().not());
+        animate.visibleProperty().bind(sequenceView.selectedProperty());
+        clear.visibleProperty().bind(sequenceView.selectedProperty());
         clear.setOnAction(event -> {
             var confirm = new Alert(Alert.AlertType.CONFIRMATION, "Den bisherigen Sequenzverlauf leeren?",
                 new ButtonType("Abbrechen", ButtonBar.ButtonData.CANCEL_CLOSE),
@@ -236,25 +240,19 @@ final class DiagramWindow implements TraceClient.Listener {
             confirm.showAndWait().filter(button -> button.getButtonData() == ButtonBar.ButtonData.OK_DONE)
                 .ifPresent(button -> {
                     sequence.clear();
-                    live.setSelected(true);
+                    sequenceToggles.following().set(true);
                     sequenceView.requestFocus();
                 });
         });
 
         HBox playback = group(pause,step,icon(GAUGE),speed,speedText);
-        HBox overlays = group(methods,values,follow);
+        HBox display = group(values,follow);
         HBox navigation = group(zoomOut,fit,zoomIn);
-        HBox objectTools = group(arrange,gc);
-        HBox sequenceTools = group(sequenceValues,live,sequenceOptions);
-        HBox tools = sourceHighlighter == null ? group(legendButton,status) : group(code,legendButton,status);
-        for (HBox box : new HBox[]{overlays,objectTools,sequenceTools}) {
-            box.managedProperty().bind(box.visibleProperty());
-        }
-        sequenceTools.setVisible(false);
-        FlowPane header = new FlowPane(10,5,group(objectsView,sequenceView),playback,overlays,navigation,
-            objectTools,sequenceTools,tools);
+        HBox tools = sourceHighlighter == null ? group(gc,legendButton,options,status)
+            : group(gc,code,legendButton,options,status);
+        FlowPane header = new FlowPane(8,5,group(objectsView,sequenceView),playback,display,navigation,tools);
         header.getStyleClass().add("toolbar");
-        header.setPadding(new Insets(4,12,4,12));
+        header.setPadding(new Insets(4,8,4,8));
         connection(false, "Warte auf die Projekt-VM. Falls nötig, Java-VM in BlueJ zurücksetzen.");
 
         Pane viewport = new Pane(diagram) {
@@ -271,12 +269,11 @@ final class DiagramWindow implements TraceClient.Listener {
         sequenceView.selectedProperty().addListener((obs, before, selected) -> {
             showingSequence = selected;
             if (reviewingSource && !selected) restoreCurrentSource();
-            overlays.setVisible(!selected);
+            (selected ? objectToggles : sequenceToggles).unbind(values, follow);
+            (selected ? sequenceToggles : objectToggles).bind(values, follow);
             String fitAction = selected ? "Sequenzbreite einpassen" : "Alle Objekte einpassen";
             fit.getTooltip().setText(fitAction);
             fit.setAccessibleText(fitAction);
-            objectTools.setVisible(!selected);
-            sequenceTools.setVisible(selected);
             revealReviewedSource.setVisible(selected);
             root.setCenter(selected ? sequence : viewport);
             sequence.setShown(selected);
@@ -330,9 +327,6 @@ final class DiagramWindow implements TraceClient.Listener {
                 pause.fire();
                 event.consume();
             }
-        });
-        values.selectedProperty().addListener((obs, a, b) -> {
-            diagram.setShowValues(b);
         });
         gc.setOnAction(e -> {
             String request = client.requestGc();
@@ -391,7 +385,7 @@ final class DiagramWindow implements TraceClient.Listener {
     }
 
     private static HBox group(javafx.scene.Node... nodes) {
-        HBox box = new HBox(6,nodes);
+        HBox box = new HBox(4,nodes);
         box.setAlignment(Pos.CENTER_LEFT);
         return box;
     }

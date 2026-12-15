@@ -44,15 +44,15 @@ Das zweite Beispiel im Repository ist [Verleih](examples/Verleih).
 
 1. Erzeuge in BlueJ eine `Liste` und starte `summe()`. In **Objekte** kannst du verfolgen, über welches Attribut jeweils der nächste Knoten erreicht wird.
 2. Wechsle zu **Sequenz**. Lies den Ablauf von oben nach unten. Durchgezogene Pfeile führen zu den Empfängern, die übergebenen Werte stehen in der Klammer. Gestrichelte Pfeile mit `0`, `30`, `50`, `60` und `60` zeigen die Rückgaben. Rückkehrpfeile ohne Wert stehen ohne Beschriftung. Die Balken reichen vom Aufruf bis zur Rückkehr.
-3. Wähle eine Nachricht aus und öffne bei Bedarf **Code → Codezeile der Auswahl zeigen**. Mit **Live** springst du wieder zur neuesten Nachricht. **Werte** blendet Parameter und Rückgabewerte ein oder aus. Die **Legende** erklärt die Zeichen der aktuellen Ansicht.
+3. Wähle eine Nachricht aus und öffne bei Bedarf **Code → Codezeile der Auswahl zeigen**. Mit **Folgen** springst du wieder zur neuesten Nachricht. **Werte** blendet Parameter und Rückgabewerte ein oder aus. Die **Legende** erklärt die Zeichen der aktuellen Ansicht.
 
-Die Nachrichten wandern zum Empfänger. Beim Eintreffen wächst der Aktivierungsbalken. Äußere Balken wachsen bei verschachtelten Aufrufen mit, bis ihre eigene Methode zurückkehrt. **Live** führt den Ausschnitt weich nach. **Pause** hält die Bewegung an, und **F8** führt sie schrittweise fort. Über **Sequenzoptionen → Animationen** kannst du neue Nachrichten und Balken sofort vollständig anzeigen lassen.
+Die Nachrichten wandern zum Empfänger. Beim Eintreffen wächst der Aktivierungsbalken. Äußere Balken wachsen bei verschachtelten Aufrufen mit, bis ihre eigene Methode zurückkehrt. **Folgen** führt den Ausschnitt weich nach. **Pause** hält die Bewegung an, und **F8** führt sie schrittweise fort. Über **Diagrammoptionen → Animationen** kannst du neue Nachrichten und Balken sofort vollständig anzeigen lassen.
 
-Mit **−**, **+** oder **Strg + Mausrad** (**⌘ + Mausrad** auf macOS) änderst du die Größe des Sequenzdiagramms. Die Prozent-Schaltfläche passt es an die Fensterbreite an. **Live** hält den Ausschnitt am unteren Rand und führt horizontal zur Karte des Empfängers.
+Mit **−**, **+** oder **Strg + Mausrad** (**⌘ + Mausrad** auf macOS) änderst du die Größe des Sequenzdiagramms. Die Prozent-Schaltfläche passt es an die Fensterbreite an. **Folgen** hält den Ausschnitt am unteren Rand und führt horizontal zur Karte des Empfängers.
 
-Bei einer beobachteten Garbage Collection endet die Lebenslinie des freigegebenen Objekts mit einem Kreuz. Mit **Sequenzoptionen → Garbage Collection anstoßen** kannst du die JVM um eine Speicherbereinigung bitten. Der Zeitpunkt der tatsächlichen Freigabe hängt von der JVM ab.
+Bei einer beobachteten Garbage Collection endet die Lebenslinie des freigegebenen Objekts mit einem Kreuz. Mit **GC** kannst du die JVM in beiden Ansichten um eine Speicherbereinigung bitten. Der Zeitpunkt der tatsächlichen Freigabe hängt von der JVM ab.
 
-Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachrichten. Mit **Sequenzoptionen → Verlauf leeren** beginnst du eine neue Aufzeichnung. Eine neu gestartete Projekt-VM oder ein neuer Klassenlader beim Kompilieren beginnt ebenfalls einen neuen Verlauf. Bei **Originaltempo** im laufenden Betrieb werden nur Objektzustände übertragen. Nach dem Wechsel in ein langsameres Tempo oder in die Pause markiert das Diagramm die unterbrochene Aufzeichnung.
+Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachrichten. Mit **Diagrammoptionen → Verlauf leeren** beginnst du eine neue Aufzeichnung. Eine neu gestartete Projekt-VM oder ein neuer Klassenlader beim Kompilieren beginnt ebenfalls einen neuen Verlauf. Bei **Originaltempo** im laufenden Betrieb werden nur Objektzustände übertragen. Nach dem Wechsel in ein langsameres Tempo oder in die Pause markiert das Diagramm die unterbrochene Aufzeichnung.
 
 ### Darstellung
 
@@ -60,7 +60,7 @@ Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachri
 - Attribute und String-/Primitive-Werte stehen direkt in der Karte. Objektbeziehungen erscheinen als gerichtete Kabel.
 - Benachbarte Pfeile suchen freie Spuren. Mehrere Referenzen auf dieselbe Karte können an verschiedenen Stellen ankommen. Bei engem Platz bleiben kurze Kreuzungen möglich.
 - **Objekterzeugung:** Beim Initialisieren zeigt ein kleiner Kreis für `this` auf die neue Karte. Erst nach erfolgreichem Abschluss zeigt eine violette Raute den Referenzwert des `new`-Ausdrucks. Bei der Zuweisung übernimmt der tatsächliche Speicherplatz den Pfeil. Das Objektbanksymbol erscheint beim Eintragen in BlueJ. Konstruktoraufrufe über `this(...)` oder `super(...)` gehören zur selben Karte.
-- Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Die Methoden lassen sich über den Schalter in der Werkzeugleiste ausblenden.
+- Instanzmethoden stehen unter den Attributen. Eine aktive Methode ist blau umrandet und mit einem Zahnrad markiert; wartende Methoden haben ein Pausensymbol. Unter **Diagrammoptionen → Methoden anzeigen** kannst du die Methoden ausblenden.
 - Ein blauer Punkt fließt zum Empfänger. Sein Weg folgt dem tatsächlich gelesenen Feld oder der lokalen Variable, auch bei Aufrufen mit Argumenten. Wo die Herkunft offenbleibt, zeigt ein neutraler Weg den Aufruf zwischen den beteiligten Karten. Die Rückkehr verbindet die Methodenreihen über einen Weg außerhalb der Karten.
 - Eine violette Raute begleitet den Aufruf, wenn er Referenzwerte übergibt. Ist ein gelesener Speicherplatz belegt und weiterhin im Diagramm vorhanden, wird sein Anschluss kurz markiert. Bei mehreren Zielen genügt zunächst je ein Zielring. Beim Zeigen auf eine markierte Karte erscheint der zugehörige Pfeil mit den Parameternamen im Tooltip. Nach der Ankunft zeigen die Parameterpfeile zu diesen Karten. **Werte** blendet zusätzlich kleine Beschriftungen für primitive Werte und Strings ein.
 - Gestrichelte Pfeile zeigen beobachtete Referenzen aus Parametern und lokalen Variablen. Beim Wechsel in einen verschachtelten Aufruf bleiben die Pfeile der wartenden Methode an ihrem Platz und werden dezenter. Beim Zeigen auf die Methodenreihe erscheinen die Variablennamen.
@@ -71,7 +71,7 @@ Der Sequenzverlauf wächst auch in der Objektansicht und hält bis zu 160 Nachri
 - **Referenzänderungen:** Beim Schreiben löst sich das alte Kabel vom Attribut. Der neue Pfeil zeigt sofort auf sein Ziel und wird als feste Verbindung hervorgehoben. Auch vorübergehende Änderungen innerhalb einer Methode werden beobachtet.
 - **Garbage Collection:** Karten ohne sichtbaren Pfad von der Objektbank, einem Methodenempfänger oder einer beobachteten Methodenreferenz werden grau und gestrichelt umrandet. Auch wartende Aufrufe zählen. Der **GC**-Button fordert die Garbage Collection in der Projekt-VM an.
 - **Kompilieren:** Sobald BlueJ den Projekt-Klassenlader ersetzt und die Objektbank leert, zeigt das Diagramm die neue Ausführung.
-- Am Kopf lassen sich Karten verschieben; das Raster-Symbol ordnet sie automatisch entlang der Objektbeziehungen an.
+- Am Kopf lassen sich Karten verschieben. **Diagrammoptionen → Objekte automatisch anordnen** sortiert sie entlang der Objektbeziehungen.
 - Der Tempo-Regler kontrolliert die tatsächliche Java-Ausführung. Bei `1×` dauert eine Animationsphase 750 ms. **Originaltempo** deaktiviert die Verzögerungen, lässt das Diagramm aber weiter aktualisieren. Schließen des Fensters beendet die Verzögerung sofort.
 
 ## Architektur
