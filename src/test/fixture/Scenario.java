@@ -3,6 +3,10 @@ import java.lang.ref.WeakReference;
 import bluej.runtime.ExecServer;
 
 public class Scenario {
+    static class A {}
+    static class A1 {}
+    static final Object[] named = new Object[12];
+
     static class Counter {
         int number;
         Counter next;
@@ -42,6 +46,8 @@ public class Scenario {
     }
 
     public static void main(String[] args) throws Exception {
+        for (int i = 0; i < 11; i++) named[i] = new A();
+        named[11] = new A1();
         Counter a = new Counter(10);
         Counter b = new Child(20);
         a.next = b;

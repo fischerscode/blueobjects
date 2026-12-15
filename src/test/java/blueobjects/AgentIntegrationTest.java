@@ -25,6 +25,10 @@ public class AgentIntegrationTest {
             long seq = 0;
             control(session, seq, 180);
             Frame initial = await(session, seq);
+            List<String> names = initial.nodes().stream().filter(n -> n.type().startsWith("Scenario$A"))
+                .map(Node::name).toList();
+            check(names.size()==12 && new HashSet<>(names).size()==12,
+                "Automatic names must be unique even when class names end in digits");
             Node a = initial.nodes().stream().filter(n -> n.name().equals("meinZaehler")).findFirst().orElseThrow();
             Node b = initial.nodes().stream().filter(n -> n.type().equals("Scenario$Child")).findFirst().orElseThrow();
             check(a.id() != b.id(), "IDs must use identity, not equals()");

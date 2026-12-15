@@ -18,6 +18,7 @@ public final class RuntimeTrace {
     private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
     private final Map<Identity, Tracked> objects = new LinkedHashMap<>();
     private final Map<Identity, Tracked> externalReferences = new HashMap<>();
+    private final Set<String> automaticNames = new HashSet<>();
     private final Map<String, Integer> nameCounters = new HashMap<>();
     private final Map<BenchKey, WeakReference<Object>> bench = new ConcurrentHashMap<>();
     private final Map<Long, Deque<Call>> stacks = new HashMap<>();
@@ -237,6 +238,7 @@ public final class RuntimeTrace {
         objects.clear();
         externalReferences.clear();
         nameCounters.clear();
+        automaticNames.clear();
         stacks.clear();
         sequenceObjects.clear();
         lastSnapshot = 0;
@@ -621,7 +623,8 @@ public final class RuntimeTrace {
         while ((dead = collected.poll()) != null) {
             Tracked tracked = objects.remove(dead);
             if (tracked != null) sequenceObjects.replace(tracked.id, true);
-            externalReferences.remove(dead);
+            else tracked = externalReferences.remove(dead);
+            if (tracked != null) automaticNames.remove(tracked.name);
         }
         bench.entrySet().removeIf(e -> e.getValue().get() == null);
     }
@@ -709,7 +712,12 @@ public final class RuntimeTrace {
     }
 
     private String nextName(String stem) {
-        return stem + nameCounters.merge(stem, 1, Integer::sum);
+        // Different stems can produce the same name, e.g. A #11 and A1 #1.
+        String candidate;
+        do {
+            candidate = stem + nameCounters.merge(stem, 1, Integer::sum);
+        } while (!automaticNames.add(candidate));
+        return candidate;
     }
 
     private String name(Object value, IdentityHashMap<Object, SortedSet<String>> benchNames,
@@ -718,7 +726,10 @@ public final class RuntimeTrace {
         if (aliases != null) return String.join(", ", aliases);
         Tracked tracked = track(value);
         // An explicitly assigned bench name always wins over an automatic name.
-        while (reserved.contains(tracked.name)) tracked.name = nextName(tracked.stem);
+        while (reserved.contains(tracked.name)) {
+            automaticNames.remove(tracked.name);
+            tracked.name = nextName(tracked.stem);
+        }
         return tracked.name;
     }
 
